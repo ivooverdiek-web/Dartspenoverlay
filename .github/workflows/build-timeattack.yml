@@ -1,0 +1,79 @@
+name: Build Time Attack Remote
+
+on:
+  push:
+    branches: [timeattack-companion-demo]
+    paths:
+      - "timeattack/**"
+      - "settings.gradle.kts"
+      - ".github/workflows/build-timeattack.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: timeattack-companion-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout companion source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android API 35
+        shell: bash
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      # Creates the debug keystore BEFORE Gradle, unlike the old main build.
+      # GitHub's cache may expire, so this is not a permanent replacement
+      # for a private production-signing keystore.
+      - name: Restore companion signing identity
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: timeattack-remote-debug-key-v1
+
+      - name: Create companion signing key if missing
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -noprompt \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Time Attack Remote Debug,O=Local Test,C=NL"
+          fi
+          test -s "$HOME/.android/debug.keystore"
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -alias androiddebugkey | grep "SHA256:" || true
+
+      - name: Build standalone APK
+        run: gradle --no-daemon --stacktrace :timeattack:assembleDebug
+
+      - name: Upload companion APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TimeAttackRemote-APK
+          path: timeattack/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
