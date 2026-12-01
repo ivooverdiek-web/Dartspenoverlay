@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Manually started replay of a user-recorded tap or swipe with a selectable pause and random timing. No screen monitoring or automatic matchmaking.</string>
+</resources>
