@@ -39,11 +39,14 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Restore companion signing identity
+      # Use the EXACT cached signing identity of the APK originally given
+      # to the user from workflow build-apk.yml (run 46762399311).
+      # The companion-specific signing cache created a different certificate.
+      - name: Restore original Time Attack 1.0 signing identity
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: timeattack-companion-debug-signing-v1
+          key: gamesnap-debug-signing-quickplay-v1
 
       - name: Generate the signing key before Gradle
         shell: bash
