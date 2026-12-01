@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "DartsPenOverlay"
-include(":app")
+include(":app", ":timeattack")
