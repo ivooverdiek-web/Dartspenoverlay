@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, gamesnap-angle-snap-demo]
+    branches: [main, gamesnap-angle-snap-demo, timeattack-delay-companion]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build editor APKs
+    name: Build companion APK
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -66,18 +66,12 @@ jobs:
           test -s "$HOME/.android/debug.keystore"
 
       - name: Build APK
-        run: gradle --no-daemon --stacktrace assembleDebug
+        run: gradle --no-daemon --stacktrace :timeattack:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DartsPenSnap-Editor-APKs
-          path: |
-            app/build/outputs/apk/update/debug/*.apk
-            app/build/outputs/apk/safecopy/debug/*.apk
-            app/build/outputs/apk/velocitycopy/debug/*.apk
-            app/build/outputs/apk/verifycopy/debug/*.apk
-            app/build/outputs/apk/quickcopy/debug/*.apk
-            app/build/outputs/apk/compactcopy/debug/*.apk
+          name: TimeAttack-Companion-APK
+          path: timeattack/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
