@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Time Attack Companion</string>
+    <string name="replay_service_description">User-controlled replay of a recorded gesture, with a chosen delay and random variation. Does not read the game screen.</string>
+</resources>
