@@ -128,7 +128,7 @@ public final class MainActivity extends Activity {
         permissionsStatus = label("", 13, 0xFFCBD5E1, false);
         root.addView(permissionsStatus);
         Button overlayPermission = button("1. ENABLE DISPLAY OVER OTHER APPS", SURFACE);
-        root.addView(overlayPermission, marginParams(8, 8, 0, 0));
+        root.addView(overlayPermission, marginParams(0, 8, 0, 0));
         overlayPermission.setOnClickListener(v -> {
             Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
             intent.setData(Uri.parse("package:" + getPackageName()));
@@ -136,7 +136,7 @@ public final class MainActivity extends Activity {
         });
 
         Button accessibilityPermission = button("2. ENABLE ACCESSIBILITY REPLAY", SURFACE);
-        root.addView(accessibilityPermission, marginParams(8, 8, 0, 0));
+        root.addView(accessibilityPermission, marginParams(0, 8, 0, 0));
         accessibilityPermission.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
 
@@ -145,11 +145,11 @@ public final class MainActivity extends Activity {
         root.addView(recordingStatus);
 
         Button openOverlay = button("SHOW FLOATING PLAY CONTROL", CYAN);
-        root.addView(openOverlay, marginParams(8, 8, 0, 0));
+        root.addView(openOverlay, marginParams(0, 8, 0, 0));
         openOverlay.setOnClickListener(v -> openFloatingControls());
 
         Button stop = button("STOP REPLAY", 0xFF7F1D1D);
-        root.addView(stop, marginParams(8, 8, 0, 0));
+        root.addView(stop, marginParams(0, 8, 0, 0));
         stop.setOnClickListener(v -> {
             if (ControlOverlayService.isActive()) {
                 startService(new Intent(this, ControlOverlayService.class)
@@ -161,7 +161,7 @@ public final class MainActivity extends Activity {
                 "Switch to the game and use the floating REC button once to capture "
                 + "a tap/swipe. Then press floating PLAY. The captured gesture "
                 + "is stored separately from your finished Quick Play app.",
-                12, 0xFF94A3B8, false), marginParams(12, 15, 0, 0));
+                12, 0xFF94A3B8, false), marginParams(0, 15, 0, 0));
         updateLabels();
     }
 
