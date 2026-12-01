@@ -16,7 +16,10 @@ final class SwipeStore {
     static final int MIN_DELAY_MS = 100;
     static final int MAX_DELAY_MS = 4000;
     static final int MAX_SAMPLES = 180;
-    static final int[] REPEAT_COUNTS = {1, 3, 6, 9, 12, 30, 60};
+    // 0 is the user-selected Unlimited mode; it ends only via STOP/close
+    // or when Android stops the service or rejects an injected gesture.
+    static final int UNLIMITED = 0;
+    static final int[] REPEAT_COUNTS = {1, 3, 6, 9, 12, 30, 60, UNLIMITED};
 
     private static final String KEY_RECORDING = "recorded_gesture_v1";
     static final String KEY_DELAY = "delay_ms";
@@ -63,6 +66,18 @@ final class SwipeStore {
         int count = prefs(context).getInt(KEY_REPEAT, 3);
         for (int allowed : REPEAT_COUNTS) if (allowed == count) return count;
         return 3;
+    }
+
+    static String repeatLabel(int count) {
+        return count == UNLIMITED ? "∞ Unlimited" : count + (count == 1 ? " action" : " actions");
+    }
+
+    static int nextRepeat(int current) {
+        for (int i = 0; i < REPEAT_COUNTS.length; i++) {
+            if (REPEAT_COUNTS[i] == current)
+                return REPEAT_COUNTS[(i + 1) % REPEAT_COUNTS.length];
+        }
+        return REPEAT_COUNTS[0];
     }
 
     static int[] screen(Context context) {
