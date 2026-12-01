@@ -52,7 +52,10 @@ public final class ControlOverlayService extends Service {
     private LinearLayout panel;
     private WindowManager.LayoutParams panelParams;
     private CaptureView capture;
-    private TextView statusText, settingsText, playButton;
+    private TextView statusText, settingsText, playButton, settingsToggle;
+    private TextView delayValue, randomValue, repeatValue;
+    private LinearLayout settingsPanel;
+    private boolean settingsExpanded;
     private String status = "Ready";
     private boolean playing, recording;
     private int generation, completed, repetitions;
@@ -115,29 +118,43 @@ public final class ControlOverlayService extends Service {
                 .notify(NOTICE_ID, notification());
     }
 
+    /** Compact by default; tap the gear to adjust every setting in-game. */
     private void createPanel() {
+        settingsExpanded = SwipeStore.prefs(this)
+                .getBoolean("floating_settings_expanded", false);
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(6), dp(6), dp(6), dp(6));
+        panel.setPadding(dp(3), dp(3), dp(3), dp(3));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xF41A2535);
-        bg.setCornerRadius(dp(12));
+        bg.setCornerRadius(dp(9));
         bg.setStroke(dp(1), 0xFF64748B);
         panel.setBackground(bg);
 
         LinearLayout header = row();
         panel.addView(header);
         TextView handle = cell("↕", 0xFF334155);
-        header.addView(handle, new LinearLayout.LayoutParams(dp(35), dp(33)));
-        TextView title = cell("⏱ TIME ATTACK", 0xFF1A2535);
+        header.addView(handle, new LinearLayout.LayoutParams(dp(26), dp(27)));
+        TextView title = cell("⏱ TA", 0xFF1A2535);
+        title.setTextSize(12f);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        header.addView(title, new LinearLayout.LayoutParams(0, dp(33), 1f));
+        header.addView(title, new LinearLayout.LayoutParams(0, dp(27), 1f));
+        settingsToggle = cell("⚙", 0xFF334155);
+        settingsToggle.setContentDescription("Show or hide delay, randomisation and repeats");
+        header.addView(settingsToggle, new LinearLayout.LayoutParams(dp(30), dp(27)));
         TextView close = cell("×", 0xFF7F1D1D);
-        close.setTextSize(21f);
-        header.addView(close, new LinearLayout.LayoutParams(dp(36), dp(33)));
+        close.setTextSize(17f);
+        close.setContentDescription("Stop and close Time Attack");
+        header.addView(close, new LinearLayout.LayoutParams(dp(27), dp(27)));
         close.setOnClickListener(v -> {
             stopRun("Stopped");
             stopSelf();
+        });
+        settingsToggle.setOnClickListener(v -> {
+            settingsExpanded = !settingsExpanded;
+            SwipeStore.prefs(this).edit()
+                    .putBoolean("floating_settings_expanded", settingsExpanded).apply();
+            showSettings();
         });
         handle.setOnTouchListener(new View.OnTouchListener() {
             float lastX, lastY;
@@ -148,9 +165,9 @@ public final class ControlOverlayService extends Service {
                 }
                 if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
                     int[] display = SwipeStore.screen(ControlOverlayService.this);
-                    panelParams.x = Math.max(0, Math.min(display[0] - dp(65),
+                    panelParams.x = Math.max(0, Math.min(display[0] - dp(45),
                             panelParams.x + Math.round(e.getRawX() - lastX)));
-                    panelParams.y = Math.max(0, Math.min(display[1] - dp(65),
+                    panelParams.y = Math.max(0, Math.min(display[1] - dp(45),
                             panelParams.y + Math.round(e.getRawY() - lastY)));
                     lastX = e.getRawX(); lastY = e.getRawY();
                     try { windows.updateViewLayout(panel, panelParams); }
@@ -160,18 +177,13 @@ public final class ControlOverlayService extends Service {
             }
         });
 
-        settingsText = new TextView(this);
-        settingsText.setTextSize(11f);
-        settingsText.setGravity(Gravity.CENTER);
-        settingsText.setTextColor(0xFFCBD5E1);
-        settingsText.setPadding(0, dp(6), 0, dp(5));
-        panel.addView(settingsText);
-
         LinearLayout actions = row();
         panel.addView(actions);
         TextView recordButton = cell("● REC", 0xFF854D0E);
         playButton = cell("▶ PLAY", 0xFF166534);
         TextView stopButton = cell("■ STOP", 0xFF7F1D1D);
+        for (TextView button : new TextView[]{recordButton, playButton, stopButton})
+            button.setTextSize(11f);
         actions.addView(recordButton, weighted(0));
         actions.addView(playButton, weighted(2));
         actions.addView(stopButton, weighted(2));
@@ -179,16 +191,56 @@ public final class ControlOverlayService extends Service {
         playButton.setOnClickListener(v -> startRun());
         stopButton.setOnClickListener(v -> stopRun("Stopped"));
 
+        settingsText = new TextView(this);
+        settingsText.setTextSize(9.5f);
+        settingsText.setSingleLine(true);
+        settingsText.setGravity(Gravity.CENTER);
+        settingsText.setTextColor(0xFFCBD5E1);
+        settingsText.setPadding(0, dp(2), 0, dp(1));
+        panel.addView(settingsText);
+
+        settingsPanel = new LinearLayout(this);
+        settingsPanel.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(settingsPanel);
+
+        LinearLayout delayRow = settingRow();
+        settingsPanel.addView(delayRow);
+        delayValue = settingLabel(delayRow, "Delay", "−", "+",
+                () -> shiftDelay(-100), () -> shiftDelay(100),
+                () -> shiftDelay(-500), () -> shiftDelay(500));
+
+        LinearLayout randomRow = settingRow();
+        settingsPanel.addView(randomRow);
+        randomValue = settingLabel(randomRow, "Random", "−", "+",
+                () -> shiftRandom(-5), () -> shiftRandom(5),
+                null, null);
+
+        LinearLayout repeatRow = settingRow();
+        settingsPanel.addView(repeatRow);
+        TextView repeatHeader = cell("Repeat", 0xFF1A2535);
+        repeatHeader.setTextSize(10f);
+        repeatRow.addView(repeatHeader, new LinearLayout.LayoutParams(dp(48), dp(28)));
+        repeatValue = cell("", 0xFF334155);
+        repeatValue.setTextSize(11f);
+        repeatValue.setContentDescription("Tap to cycle repeat count; long press for unlimited");
+        repeatRow.addView(repeatValue, new LinearLayout.LayoutParams(0, dp(28), 1f));
+        repeatValue.setOnClickListener(v -> cycleRepeats());
+        repeatValue.setOnLongClickListener(v -> {
+            setRepeats(SwipeStore.UNLIMITED);
+            return true;
+        });
+
         statusText = new TextView(this);
-        statusText.setTextSize(11f);
+        statusText.setTextSize(9.5f);
+        statusText.setSingleLine(true);
         statusText.setGravity(Gravity.CENTER);
         statusText.setTextColor(0xFF5EEAD4);
-        statusText.setPadding(dp(3), dp(5), dp(3), dp(3));
+        statusText.setPadding(dp(1), dp(2), dp(1), dp(2));
         panel.addView(statusText);
 
         int[] screen = SwipeStore.screen(this);
         panelParams = new WindowManager.LayoutParams(
-                Math.max(dp(190), Math.min(dp(248), screen[0] - dp(8))),
+                Math.max(dp(154), Math.min(dp(178), screen[0] - dp(8))),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
@@ -199,12 +251,80 @@ public final class ControlOverlayService extends Service {
         panelParams.y = dp(100);
         try {
             windows.addView(panel, panelParams);
+            showSettings();
             refresh();
         } catch (RuntimeException e) {
             panel = null;
             toast("Floating panel could not open");
             stopSelf();
         }
+    }
+
+    private LinearLayout settingRow() {
+        LinearLayout row = row();
+        row.setPadding(0, dp(1), 0, dp(1));
+        return row;
+    }
+
+    private TextView settingLabel(LinearLayout row, String name,
+                                  String minus, String plus,
+                                  Runnable decrement, Runnable increment,
+                                  Runnable bigDecrement, Runnable bigIncrement) {
+        TextView label = cell(name, 0xFF1A2535);
+        label.setTextSize(10f);
+        row.addView(label, new LinearLayout.LayoutParams(dp(48), dp(27)));
+        TextView left = cell(minus, 0xFF334155);
+        left.setContentDescription("Decrease " + name);
+        row.addView(left, new LinearLayout.LayoutParams(dp(27), dp(27)));
+        left.setOnClickListener(v -> decrement.run());
+        if (bigDecrement != null)
+            left.setOnLongClickListener(v -> { bigDecrement.run(); return true; });
+        TextView value = cell("", 0xFF243247);
+        value.setTextSize(10f);
+        row.addView(value, new LinearLayout.LayoutParams(0, dp(27), 1f));
+        TextView right = cell(plus, 0xFF334155);
+        right.setContentDescription("Increase " + name);
+        row.addView(right, new LinearLayout.LayoutParams(dp(27), dp(27)));
+        right.setOnClickListener(v -> increment.run());
+        if (bigIncrement != null)
+            right.setOnLongClickListener(v -> { bigIncrement.run(); return true; });
+        return value;
+    }
+
+    private void showSettings() {
+        if (settingsPanel == null) return;
+        settingsPanel.setVisibility(settingsExpanded ? View.VISIBLE : View.GONE);
+        settingsToggle.setText(settingsExpanded ? "⚙▲" : "⚙");
+        if (panel != null && panelParams != null) {
+            try { windows.updateViewLayout(panel, panelParams); }
+            catch (RuntimeException ignored) {}
+        }
+        refresh();
+    }
+
+    private void shiftDelay(int changeMs) {
+        int now = SwipeStore.baseDelay(this);
+        int next = Math.max(SwipeStore.MIN_DELAY_MS,
+                Math.min(SwipeStore.MAX_DELAY_MS, now + changeMs));
+        SwipeStore.prefs(this).edit().putInt(SwipeStore.KEY_DELAY, next).apply();
+        refresh();
+    }
+
+    private void shiftRandom(int changePercent) {
+        int now = SwipeStore.randomPercent(this);
+        int next = Math.max(0, Math.min(50, now + changePercent));
+        SwipeStore.prefs(this).edit().putInt(SwipeStore.KEY_RANDOM, next).apply();
+        refresh();
+    }
+
+    private void cycleRepeats() {
+        setRepeats(SwipeStore.nextRepeat(SwipeStore.repeats(this)));
+    }
+
+    private void setRepeats(int value) {
+        SwipeStore.prefs(this).edit().putInt(SwipeStore.KEY_REPEAT, value).apply();
+        if (playing) repetitions = value; // change the active run, too
+        refresh();
     }
 
     private LinearLayout row() {
@@ -215,8 +335,8 @@ public final class ControlOverlayService extends Service {
     }
 
     private LinearLayout.LayoutParams weighted(int marginLeft) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(43), 1f);
-        p.setMargins(dp(marginLeft), dp(2), dp(1), dp(2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(35), 1f);
+        p.setMargins(dp(marginLeft), dp(1), dp(1), dp(1));
         return p;
     }
 
@@ -238,9 +358,13 @@ public final class ControlOverlayService extends Service {
         SwipeStore.Recording stored = SwipeStore.load(this);
         int base = SwipeStore.baseDelay(this);
         int jitter = SwipeStore.randomPercent(this);
-        settingsText.setText(base + " ms ±" + jitter + "%   •   " +
-                SwipeStore.repeats(this) + " actions");
-        statusText.setText(status + (stored == null ? "  •  record first" : ""));
+        settingsText.setText(base + "ms ±" + jitter + "% · " +
+                SwipeStore.repeatLabel(SwipeStore.repeats(this)));
+        delayValue.setText(base + "ms");
+        randomValue.setText("±" + jitter + "%");
+        repeatValue.setText(SwipeStore.repeats(this) == SwipeStore.UNLIMITED
+                ? "∞ Unlimited" : SwipeStore.repeats(this) + " ↻");
+        statusText.setText(status + (stored == null ? " · REC first" : ""));
         playButton.setEnabled(!playing && !recording && stored != null);
         playButton.setAlpha(playButton.isEnabled() ? 1f : .45f);
         updateNotification();
@@ -409,8 +533,9 @@ public final class ControlOverlayService extends Service {
         int amplitude = base * SwipeStore.randomPercent(this) / 100;
         int jitter = amplitude == 0 ? 0 : random.nextInt(2 * amplitude + 1) - amplitude;
         int delay = Math.max(100, base + jitter);
-        status = "Next " + (completed + 1) + "/" + repetitions +
-                " in " + delay + " ms";
+        status = "Next " + (completed + 1) + "/" +
+                (repetitions == SwipeStore.UNLIMITED ? "∞" : repetitions) +
+                " in " + delay + "ms";
         refresh();
         handler.postDelayed(() -> executeNext(turn, swipe), delay);
     }
@@ -426,7 +551,8 @@ public final class ControlOverlayService extends Service {
             stopRun("Orientation changed: stopped");
             return;
         }
-        status = "Playing " + (completed + 1) + "/" + repetitions;
+        status = "Playing " + (completed + 1) + "/" +
+                (repetitions == SwipeStore.UNLIMITED ? "∞" : repetitions);
         setPanelTouchable(false);
         updateNotification();
         // Let the overlay's NOT_TOUCHABLE update reach WindowManager first.
@@ -462,8 +588,9 @@ public final class ControlOverlayService extends Service {
                 stopRun("Gesture was cancelled or rejected");
                 return;
             }
-            completed++;
-            if (completed >= repetitions) stopRun("Finished " + completed + " actions");
+            if (completed < Integer.MAX_VALUE) completed++;
+            if (repetitions != SwipeStore.UNLIMITED && completed >= repetitions)
+                stopRun("Finished " + completed + " actions");
             else planNext(turn, swipe);
         }, 140L);
     }
