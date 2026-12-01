@@ -401,9 +401,12 @@ public final class AttackOverlayService extends Service {
                     gesture,success -> afterGesture(id,success));
             if(!ok)afterGesture(id,false);
         },140L);
-        // Defensive timeout: a missing callback must not leave the app looping.
+        // A timeout belongs only to THIS dispatch. Older timeouts must not
+        // accidentally stop a later gesture within the same autoplay batch.
+        final int sentBeforeThisGesture=repeatCount;
         handler.postDelayed(() -> {
-            if(running && generation==id && inFlight) {
+            if(running && generation==id && inFlight &&
+                    repeatCount==sentBeforeThisGesture) {
                 stopPlayback();
                 toast("Gesture callback timed out. Recheck Accessibility.");
             }
