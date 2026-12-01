@@ -7,11 +7,24 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "nl.dartspen.timeattack"
+        // Separate install preserves the original 1.0 app and its recording;
+        // the original 1.0 signing identity was not recoverable.
+        applicationId = "nl.dartspen.timeattack.mini"
         minSdk = 26
         targetSdk = 35
         versionCode = 2
-        versionName = "1.1-compact-unlimited"
+        versionName = "1.1-mini-unlimited"
+    }
+
+    // Persist the same explicit CI key for all future Mini upgrades.
+    // Debug-signing with AGP defaults did not consistently use the cached key.
+    if (System.getenv("CI") == "true") {
+        signingConfigs.getByName("debug") {
+            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     compileOptions {
