@@ -235,13 +235,13 @@ public final class ControlOverlayService extends Service {
 
     private void refresh() {
         if (panel == null) return;
-        SwipeStore.Recording recording = SwipeStore.load(this);
+        SwipeStore.Recording stored = SwipeStore.load(this);
         int base = SwipeStore.baseDelay(this);
         int jitter = SwipeStore.randomPercent(this);
         settingsText.setText(base + " ms ±" + jitter + "%   •   " +
                 SwipeStore.repeats(this) + " actions");
-        statusText.setText(status + (recording == null ? "  •  record first" : ""));
-        playButton.setEnabled(!playing && !recording && recording != null);
+        statusText.setText(status + (stored == null ? "  •  record first" : ""));
+        playButton.setEnabled(!playing && !recording && stored != null);
         playButton.setAlpha(playButton.isEnabled() ? 1f : .45f);
         updateNotification();
     }
