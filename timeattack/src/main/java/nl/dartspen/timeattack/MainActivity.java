@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
         TextView heading = label("TIME ATTACK", 25, 0xFFF8FAFC, true);
         root.addView(heading);
         TextView subheading = label(
-                "Independent delay + randomized timing companion for Darts Club",
+                "Compact floating PLAY / STOP with adjustable random timing",
                 13, 0xFF94A3B8, false);
         root.addView(subheading);
         divider(root);
@@ -120,7 +120,9 @@ public final class MainActivity extends Activity {
                     SwipeStore.REPEAT_COUNTS[repeatsIndex]).apply();
             updateLabels();
         });
-        root.addView(label("Tap the count to cycle. Bounded runs prevent unattended endless replay.",
+        root.addView(label("Tap to cycle through 1 / 3 / 6 / 9 / 12 / 30 / 60 / ∞. "
+                + "Unlimited repeats until you press STOP or Android stops the service. "
+                + "The floating ⚙ controls can also change these settings without leaving the game.",
                 12, 0xFFCBD5E1, false));
 
         divider(root);
@@ -173,9 +175,9 @@ public final class MainActivity extends Activity {
         randomLabel.setText("Random variation: ±" + variation + "%");
         rangeLabel.setText("Possible delay: " + Math.max(100, base - range) +
                 "–" + (base + range) + " ms per action");
-        repeatsLabel.setText("↻  " + SwipeStore.REPEAT_COUNTS[repeatsIndex] +
-                (SwipeStore.REPEAT_COUNTS[repeatsIndex] == 1
-                        ? " action (tap to change)" : " actions (tap to change)"));
+        repeatsLabel.setText("↻  " +
+                SwipeStore.repeatLabel(SwipeStore.REPEAT_COUNTS[repeatsIndex])
+                + " (tap to change)");
     }
 
     private void openFloatingControls() {
