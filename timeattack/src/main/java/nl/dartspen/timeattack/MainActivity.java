@@ -93,7 +93,15 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code,String[] perm,int[] grants) {
         super.onRequestPermissionsResult(code,perm,grants);
-        if(code==10)launchRemote();
+        if(code==10) {
+            // Notification permission is optional for the remote itself.
+            // Do not repeatedly prompt if the user declines.
+            try {
+                startForegroundService(new Intent(this,AttackOverlayService.class));
+            } catch(RuntimeException e) {
+                Toast.makeText(this,"Could not start remote",Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     @Override protected void onResume() {
