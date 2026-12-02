@@ -56,7 +56,8 @@ public final class ControlOverlayService extends Service {
     private CaptureView capture;
     private TextView statusText, settingsText, playButton, settingsToggle;
     private TextView delayValue, randomValue, repeatValue, speedValue,
-            autoBoardButton, boardStrengthValue;
+            autoBoardButton, boardStrengthValue, manualCurveButton,
+            boardCalibrationButton, boardDiagnosticText;
     private TextView editorModeValue, editorStepValue, editorDurationValue,
             editorDurationStepValue, editorTestButton, editorSaveButton;
     private TextView editOpenButton, restorePreviousButton;
@@ -76,7 +77,10 @@ public final class ControlOverlayService extends Service {
     private BoardVisualTracker.Pose boardPose;
     private int boardFrameFailures;
     private long boardWaitingAt;
-    private String boardCaptureIssue = "Waiting for screenshot";
+    private String boardCaptureIssue = "Tap TEST to check screenshot";
+    private ManualCalibrationView calibrationView;
+    private WindowManager.LayoutParams calibrationParams;
+    private long boardRunStartedAt;
     private String status = "Ready";
     private boolean playing, recording;
     private int generation, completed, repetitions;
@@ -285,7 +289,8 @@ public final class ControlOverlayService extends Service {
         autoBoardButton.setOnClickListener(v -> {
             boolean next = !SwipeStore.autoBoardEnabled(this);
             SwipeStore.prefs(this).edit()
-                    .putBoolean(SwipeStore.KEY_AUTO_BOARD, next).apply();
+                    .putBoolean(SwipeStore.KEY_AUTO_BOARD, next)
+                    .putBoolean(SwipeStore.KEY_MANUAL_CURVE, false).apply();
             if (playing && next) startBoardTracking(generation);
             if (!next) {
                 boardPose = null;
@@ -296,11 +301,51 @@ public final class ControlOverlayService extends Service {
             toast(next ? "AUTO BOARD: calibrate with board visible"
                     : "AUTO BOARD OFF: replay unchanged");
         });
+        LinearLayout manualRow = settingRow();
+        settingsPanel.addView(manualRow);
+        manualCurveButton = cell("⌁ VIDEO CURVE OFF", 0xFF334155);
+        manualCurveButton.setTextSize(10f);
+        manualCurveButton.setContentDescription(
+                "Use calibrated, timed board shrink/rotation when screenshots fail");
+        manualRow.addView(manualCurveButton,
+                new LinearLayout.LayoutParams(0, dp(30), 1f));
+        boardCalibrationButton = cell("◎ CAL", 0xFF075985);
+        boardCalibrationButton.setTextSize(10f);
+        manualRow.addView(boardCalibrationButton,
+                new LinearLayout.LayoutParams(dp(54), dp(30)));
+        manualCurveButton.setOnClickListener(v -> {
+            if (calibrationView != null || swipeEditor != null || recording) return;
+            if (!SwipeStore.hasManualBoard(this)) {
+                openManualCalibration();
+                return;
+            }
+            boolean next = !SwipeStore.manualCurveEnabled(this);
+            SwipeStore.prefs(this).edit()
+                    .putBoolean(SwipeStore.KEY_MANUAL_CURVE, next)
+                    .putBoolean(SwipeStore.KEY_AUTO_BOARD, false).apply();
+            if (next) {
+                boardPose = null;
+                boardRunStartedAt = SystemClock.elapsedRealtime();
+                visualTracker.reset();
+            }
+            refresh();
+            toast(next ? "VIDEO CURVE ON (timed estimate, no screenshot)"
+                    : "VIDEO CURVE OFF");
+        });
+        boardCalibrationButton.setOnClickListener(v -> openManualCalibration());
+
         LinearLayout correctionRow = settingRow();
         settingsPanel.addView(correctionRow);
         boardStrengthValue = settingLabel(correctionRow, "Aim", "−", "+",
                 () -> shiftBoardStrength(-10), () -> shiftBoardStrength(10),
                 () -> shiftBoardStrength(-25), () -> shiftBoardStrength(25));
+
+        boardDiagnosticText = new TextView(this);
+        boardDiagnosticText.setTextSize(10f);
+        boardDiagnosticText.setTextColor(0xFF5EEAD4);
+        boardDiagnosticText.setMaxLines(3);
+        boardDiagnosticText.setPadding(dp(3), dp(1), dp(3), dp(2));
+        settingsPanel.addView(boardDiagnosticText);
 
         LinearLayout editLaunchRow = settingRow();
         settingsPanel.addView(editLaunchRow);
@@ -463,7 +508,7 @@ public final class ControlOverlayService extends Service {
     /** Edit only this app's saved recording. No original data is changed
      * until a successful explicit SAVE. */
     private void openSwipeEditor() {
-        if (playing || recording || swipeEditor != null) {
+        if (playing || recording || swipeEditor != null || calibrationView != null) {
             toast("Stop playback or recording first");
             return;
         }
@@ -785,13 +830,23 @@ public final class ControlOverlayService extends Service {
         randomValue.setText("±" + jitter + "%");
         speedValue.setText(SwipeStore.speedPercent(this) + "%");
         boolean auto = SwipeStore.autoBoardEnabled(this);
+        boolean manual = SwipeStore.manualCurveEnabled(this);
         autoBoardButton.setText(auto ? "◎ AUTO BOARD ON" : "◎ AUTO BOARD OFF");
+        manualCurveButton.setText(manual ? "⌁ VIDEO CURVE ON" : "⌁ VIDEO CURVE OFF");
+        boardCalibrationButton.setText(SwipeStore.hasManualBoard(this) ? "◎ RECAL" : "◎ CAL");
+        boardDiagnosticText.setText(boardCaptureIssue);
         if (auto && boardPose != null && playing) {
             settingsText.setText("Board " + Math.round(boardPose.scale * 100f) +
                     "% " + Math.round(boardPose.rotation) + "°  · " +
                     SwipeStore.repeatLabel(SwipeStore.repeats(this)));
         } else if (auto && playing) {
             settingsText.setText(boardCaptureIssue);
+        } else if (manual && playing && boardPose != null) {
+            settingsText.setText("Curve " + Math.round(boardPose.scale * 100f) +
+                    "% " + Math.round(boardPose.rotation) + "°  · " +
+                    SwipeStore.repeatLabel(SwipeStore.repeats(this)));
+        } else if (manual) {
+            settingsText.setText("VIDEO CURVE ready · CAL before round");
         }
         boardStrengthValue.setText(SwipeStore.boardStrength(this) + "%");
         repeatValue.setText(SwipeStore.repeats(this) == SwipeStore.UNLIMITED
@@ -813,7 +868,7 @@ public final class ControlOverlayService extends Service {
     }
 
     private void startCapture() {
-        if (recording || panel == null) return;
+        if (recording || panel == null || calibrationView != null) return;
         if (swipeEditor != null) {
             toast("Use SAVE or CANCEL before recording another swipe");
             return;
@@ -1032,7 +1087,7 @@ public final class ControlOverlayService extends Service {
     }
 
     private void startRun() {
-        if (playing || recording || swipeEditor != null) return;
+        if (playing || recording || swipeEditor != null || calibrationView != null) return;
         SwipeStore.Recording swipe = SwipeStore.load(this);
         if (swipe == null) {
             status = "Record one gesture first";
@@ -1056,6 +1111,14 @@ public final class ControlOverlayService extends Service {
         repetitions = SwipeStore.repeats(this);
         int turn = ++generation;
         if (SwipeStore.autoBoardEnabled(this)) startBoardTracking(turn);
+        if (SwipeStore.manualCurveEnabled(this)) {
+            if (!SwipeStore.hasManualBoard(this)) {
+                stopRun("Tap CAL to set the board centre and rim first");
+                return;
+            }
+            boardRunStartedAt = SystemClock.elapsedRealtime();
+            boardPose = SwipeStore.manualPose(this, boardRunStartedAt);
+        }
         planNext(turn, swipe);
     }
 
@@ -1085,8 +1148,17 @@ public final class ControlOverlayService extends Service {
             stopRun("Orientation changed: stopped");
             return;
         }
-        // If tracking is selected, never inject on an unknown/hidden board.
-        // On match result screens this also prevents accidental menu taps.
+        if (SwipeStore.manualCurveEnabled(this)) {
+            // Timed fallback, independent of screenshots. Stop at the end of
+            // this recorded 60-second round to avoid tapping result menus.
+            if (SystemClock.elapsedRealtime() - boardRunStartedAt > 65000L) {
+                stopRun("VIDEO CURVE reached end of 60-second round");
+                return;
+            }
+            boardPose = SwipeStore.manualPose(this, boardRunStartedAt);
+        }
+        // If screenshot tracking is selected, never inject on an unknown
+        // board or result screen. Manual mode is explicitly time-limited.
         BoardVisualTracker.Pose detected = boardPose;
         if (SwipeStore.autoBoardEnabled(this) &&
                 (detected == null ||
@@ -1110,7 +1182,8 @@ public final class ControlOverlayService extends Service {
             if (!playing || generation != turn) return;
             final boolean[] delivered = {false};
             SwipeStore.Recording draft = swipe;
-            if (SwipeStore.autoBoardEnabled(this)) {
+            if (SwipeStore.autoBoardEnabled(this) ||
+                    SwipeStore.manualCurveEnabled(this)) {
                 draft = BoardVisualTracker.compensate(swipe, boardPose,
                         SwipeStore.boardStrength(this));
             }
@@ -1185,6 +1258,11 @@ public final class ControlOverlayService extends Service {
             try { windows.removeViewImmediate(capture); }
             catch (RuntimeException ignored) {}
             capture = null;
+        }
+        if (calibrationView != null) {
+            try { windows.removeViewImmediate(calibrationView); }
+            catch (RuntimeException ignored) {}
+            calibrationView = null;
         }
         if (swipeEditor != null) {
             try { windows.removeViewImmediate(swipeEditor); }
