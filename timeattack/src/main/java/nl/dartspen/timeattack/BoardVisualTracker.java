@@ -135,7 +135,7 @@ final class BoardVisualTracker {
                 for (int ring = 0; ring < RINGS; ring++) {
                     int rBase = ring * ANGLES * 3;
                     for (int angle = 0; angle < ANGLES; angle++) {
-                        int shifted = (angle + shift + ANGLES) % ANGLES;
+                        int shifted = (angle - shift + ANGLES) % ANGLES;
                         int a = rBase + angle * 3;
                         int b = rBase + shifted * 3;
                         cost += Math.abs(previousDescriptor[a] - descriptor[b]);
