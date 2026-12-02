@@ -54,6 +54,9 @@ public final class ControlOverlayService extends Service {
     private LinearLayout panel;
     private WindowManager.LayoutParams panelParams;
     private CaptureView capture;
+    private BoardCalibrationView boardCalibration;
+    private WindowManager.LayoutParams boardCalibrationParams;
+    private float boardHintX = .5f, boardHintY = .425f, boardHintRadius = 0f;
     private TextView statusText, settingsText, playButton, settingsToggle;
     private TextView delayValue, randomValue, repeatValue, speedValue,
             autoBoardButton, boardStrengthValue;
@@ -282,6 +285,27 @@ public final class ControlOverlayService extends Service {
         autoRow.addView(testBoardButton,
                 new LinearLayout.LayoutParams(dp(42), dp(30)));
         testBoardButton.setOnClickListener(v -> testBoardDetection());
+
+        LinearLayout calibrationRow = settingRow();
+        settingsPanel.addView(calibrationRow);
+        TextView calibrationButton = cell("◎ CALIBRATE BOARD", 0xFF075985);
+        calibrationButton.setTextSize(10f);
+        calibrationButton.setContentDescription(
+                "Mark the centre and outer edge of the current dartboard");
+        calibrationRow.addView(calibrationButton,
+                new LinearLayout.LayoutParams(-1, dp(29)));
+        calibrationButton.setOnClickListener(v -> openBoardCalibration());
+        calibrationButton.setOnLongClickListener(v -> {
+            if (playing || boardCalibration != null) return true;
+            boardHintRadius = 0f;
+            boardHintX = .5f;
+            boardHintY = .425f;
+            boardCaptureIssue = "Manual centre cleared. Tap TEST.";
+            toast("Board calibration reset to automatic");
+            refresh();
+            return true;
+        });
+
         autoBoardButton.setOnClickListener(v -> {
             boolean next = !SwipeStore.autoBoardEnabled(this);
             SwipeStore.prefs(this).edit()
@@ -463,7 +487,7 @@ public final class ControlOverlayService extends Service {
     /** Edit only this app's saved recording. No original data is changed
      * until a successful explicit SAVE. */
     private void openSwipeEditor() {
-        if (playing || recording || swipeEditor != null) {
+        if (playing || recording || swipeEditor != null || boardCalibration != null) {
             toast("Stop playback or recording first");
             return;
         }
@@ -813,7 +837,7 @@ public final class ControlOverlayService extends Service {
     }
 
     private void startCapture() {
-        if (recording || panel == null) return;
+        if (recording || panel == null || boardCalibration != null) return;
         if (swipeEditor != null) {
             toast("Use SAVE or CANCEL before recording another swipe");
             return;
@@ -968,11 +992,13 @@ public final class ControlOverlayService extends Service {
                 toast("BOARD TEST: no screen pixels");
                 return;
             }
-            BoardVisualTracker.Pose test = new BoardVisualTracker()
-                    .update(pixels, width, height);
+            BoardVisualTracker detector = new BoardVisualTracker();
+            if (boardHintRadius > 0f)
+                detector.setHint(boardHintX, boardHintY, boardHintRadius);
+            BoardVisualTracker.Pose test = detector.update(pixels, width, height);
             if (test == null) {
-                boardCaptureIssue = "Image received · board rim not found";
-                toast("BOARD TEST: screen received but rim not found");
+                boardCaptureIssue = "Image received · no circular dartboard sectors";
+                toast("BOARD TEST: board not found. Try CALIBRATE BOARD.");
             } else {
                 boardCaptureIssue = "Board detected";
                 toast("BOARD FOUND: " + width + "x" + height
@@ -986,6 +1012,8 @@ public final class ControlOverlayService extends Service {
         boardFrameFailures = 0;
         boardCaptureIssue = "Waiting for screenshot";
         visualTracker.reset();
+        if (boardHintRadius > 0f)
+            visualTracker.setHint(boardHintX, boardHintY, boardHintRadius);
         boardWaitingAt = SystemClock.elapsedRealtime();
         takeBoardFrame(turn);
     }
@@ -1006,7 +1034,7 @@ public final class ControlOverlayService extends Service {
             } else {
                 boardFrameFailures++;
                 boardCaptureIssue = error != null ? error :
-                        "Image received · board rim not found";
+                        "Image received · no circular dartboard sectors";
                 // Android explicitly denied screenshot access: show why, do
                 // not keep retrying and never replay onto an unknown screen.
                 if (error != null && (error.contains("(2)") ||
@@ -1032,7 +1060,7 @@ public final class ControlOverlayService extends Service {
     }
 
     private void startRun() {
-        if (playing || recording || swipeEditor != null) return;
+        if (playing || recording || swipeEditor != null || boardCalibration != null) return;
         SwipeStore.Recording swipe = SwipeStore.load(this);
         if (swipe == null) {
             status = "Record one gesture first";
