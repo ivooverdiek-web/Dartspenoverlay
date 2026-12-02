@@ -64,7 +64,7 @@ jobs:
           keytool -list -keystore "$HOME/.android/debug.keystore" \
             -storepass android -alias androiddebugkey >/dev/null
 
-      - name: Verify Auto Board sources are included
+      - name: Verify Mini 1.6 Auto Board release sources
         run: |
           test -f timeattack/src/main/java/nl/dartspen/timeattack/BoardVisualTracker.java
           grep -q '1.6-green-rim-tracking' timeattack/build.gradle.kts
