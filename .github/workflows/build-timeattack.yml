@@ -64,10 +64,10 @@ jobs:
           keytool -list -keystore "$HOME/.android/debug.keystore" \
             -storepass android -alias androiddebugkey >/dev/null
 
-      - name: Verify Mini 1.6 Auto Board release sources
+      - name: Verify Mini 1.7 multi-theme recognition
         run: |
           test -f timeattack/src/main/java/nl/dartspen/timeattack/BoardVisualTracker.java
-          grep -q '1.6-green-rim-tracking' timeattack/build.gradle.kts
+          grep -q '1.7-multi-board' timeattack/build.gradle.kts
           grep -q 'canTakeScreenshot="true"' timeattack/src/main/res/xml/replay_service.xml
 
       - name: Build companion APK only
