@@ -3,6 +3,10 @@ package nl.dartspen.timeattack;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
+import android.graphics.Bitmap;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
+import android.view.Display;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
@@ -18,11 +22,58 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ReplayAccessibilityService extends AccessibilityService {
     interface Result { void finished(boolean success); }
+    interface BoardFrame { void captured(int[] argb, int width, int height); }
 
     private static volatile ReplayAccessibilityService current;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     static boolean isAvailable() { return current != null; }
+
+    /** Android 11+ accessibility screenshot API, opt-in and processed locally.
+     * Only used while the user has switched AUTO BOARD on and pressed PLAY. */
+    static boolean captureBoard(BoardFrame callback) {
+        ReplayAccessibilityService service = current;
+        if (service == null || Build.VERSION.SDK_INT < 30 || callback == null)
+            return false;
+        try {
+            service.takeScreenshot(Display.DEFAULT_DISPLAY,
+                    service.getMainExecutor(), new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult result) {
+                    HardwareBuffer buffer = result.getHardwareBuffer();
+                    try {
+                        Bitmap hardware = Bitmap.wrapHardwareBuffer(
+                                buffer, result.getColorSpace());
+                        if (hardware == null) {
+                            callback.captured(null, 0, 0);
+                            return;
+                        }
+                        // Cap memory/CPU use: screenshots are never saved and
+                        // pixels are discarded immediately after ring tracking.
+                        int w = Math.min(570, hardware.getWidth());
+                        int h = Math.round(hardware.getHeight() *
+                                w / (float)hardware.getWidth());
+                        Bitmap small = Bitmap.createScaledBitmap(
+                                hardware, w, h, true);
+                        int[] pixels = new int[w * h];
+                        small.getPixels(pixels, 0, w, 0, 0, w, h);
+                        if (small != hardware) small.recycle();
+                        callback.captured(pixels, w, h);
+                    } catch (RuntimeException e) {
+                        callback.captured(null, 0, 0);
+                    } finally {
+                        buffer.close();
+                    }
+                }
+                @Override public void onFailure(int errorCode) {
+                    callback.captured(null, 0, 0);
+                }
+            });
+            return true;
+        } catch (RuntimeException | SecurityException e) {
+            callback.captured(null, 0, 0);
+            return false;
+        }
+    }
 
     static boolean send(SwipeStore.Recording recording, int width, int height,
                         Result callback) {
