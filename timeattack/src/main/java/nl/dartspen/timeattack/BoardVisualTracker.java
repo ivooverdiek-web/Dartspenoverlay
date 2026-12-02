@@ -49,6 +49,11 @@ final class BoardVisualTracker {
         referenceRadius = 0f;
         previousRotation = 0f;
         latest = null;
+        // A new game may use a different board style or position. Never
+        // retain a previous round's manual hint after a user resets it.
+        hintX = .5f;
+        hintY = .425f;
+        hintRadius = 0f;
     }
 
     Pose latest() { return latest; }
