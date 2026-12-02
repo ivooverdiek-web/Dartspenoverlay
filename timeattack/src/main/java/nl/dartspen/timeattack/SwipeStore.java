@@ -22,6 +22,8 @@ final class SwipeStore {
     static final int[] REPEAT_COUNTS = {1, 3, 6, 9, 12, 30, 60, UNLIMITED};
 
     private static final String KEY_RECORDING = "recorded_gesture_v1";
+    private static final String KEY_PREVIOUS = "recorded_gesture_previous_v1";
+    static final String KEY_SPEED = "swipe_speed_percent";
     static final String KEY_DELAY = "delay_ms";
     static final String KEY_RANDOM = "random_percent";
     static final String KEY_REPEAT = "repeat_count";
@@ -51,6 +53,27 @@ final class SwipeStore {
 
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+    }
+
+    static int speedPercent(Context context) {
+        return Math.max(10, Math.min(100, prefs(context).getInt(KEY_SPEED, 100)));
+    }
+
+    /** Preview playback-speed changes without modifying the saved recording. */
+    static Recording atSpeed(Recording original, int speedPercent) {
+        if (original == null) return null;
+        int speed = Math.max(10, Math.min(100, speedPercent));
+        long scaledDuration = Math.max(25L, Math.min(30000L,
+                Math.round(original.durationMs * 100.0 / speed)));
+        ArrayList<Sample> samples = new ArrayList<>();
+        long previous = 0L;
+        for (Sample sample : original.samples) {
+            long scaled = Math.round(sample.timeMs * (double)scaledDuration /
+                    Math.max(1L, original.durationMs));
+            previous = Math.max(previous, Math.min(scaledDuration, scaled));
+            samples.add(new Sample(sample.x, sample.y, previous));
+        }
+        return new Recording(original.width, original.height, scaledDuration, samples);
     }
 
     static int baseDelay(Context context) {
@@ -111,6 +134,49 @@ final class SwipeStore {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    /** Save edited coordinates and duration atomically, retaining a recovery
+     * copy of the exact old JSON if a user wants to restore it later. */
+    static boolean saveEdited(Context context, Recording swipe) {
+        if (!valid(swipe)) return false;
+        SharedPreferences options = prefs(context);
+        String previousRaw = options.getString(KEY_RECORDING, null);
+        if (previousRaw == null) return false;
+        try {
+            JSONObject json = new JSONObject();
+            json.put("w", swipe.width);
+            json.put("h", swipe.height);
+            json.put("duration", swipe.durationMs);
+            JSONArray data = new JSONArray();
+            for (Sample sample : swipe.samples) {
+                JSONArray point = new JSONArray();
+                point.put((double) sample.x);
+                point.put((double) sample.y);
+                point.put(sample.timeMs);
+                data.put(point);
+            }
+            json.put("points", data);
+            return options.edit().putString(KEY_PREVIOUS, previousRaw)
+                    .putString(KEY_RECORDING, json.toString()).commit();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean restorePrevious(Context context) {
+        SharedPreferences options = prefs(context);
+        String previous = options.getString(KEY_PREVIOUS, null);
+        if (previous == null) return false;
+        String current = options.getString(KEY_RECORDING, null);
+        if (current == null) return false;
+        // Swap, so an accidental restore can be undone by restoring again.
+        return options.edit().putString(KEY_RECORDING, previous)
+                .putString(KEY_PREVIOUS, current).commit();
+    }
+
+    static boolean hasPrevious(Context context) {
+        return prefs(context).contains(KEY_PREVIOUS);
     }
 
     static Recording load(Context context) {
