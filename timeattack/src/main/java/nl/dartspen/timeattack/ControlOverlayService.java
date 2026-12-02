@@ -857,6 +857,146 @@ public final class ControlOverlayService extends Service {
         refresh();
     }
 
+
+    /**
+     * Screenshot-free calibration: two on-screen touches. Both are swallowed
+     * by this overlay, so neither touch throws a dart. Must be done with the
+     * board at its largest/starting size before a Time Attack round.
+     */
+    private void openManualCalibration() {
+        if (playing || recording || swipeEditor != null || calibrationView != null) {
+            toast("Stop replay and close editor before calibration");
+            return;
+        }
+        calibrationView = new ManualCalibrationView();
+        calibrationParams = new WindowManager.LayoutParams(-1, -1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        calibrationParams.gravity = Gravity.TOP | Gravity.LEFT;
+        try {
+            windows.addView(calibrationView, calibrationParams);
+            // Keep the familiar STOP and × controls over calibration.
+            windows.removeViewImmediate(panel);
+            windows.addView(panel, panelParams);
+            status = "Calibration: tap bull then white rim";
+            refresh();
+        } catch (RuntimeException e) {
+            if (calibrationView != null) {
+                try { windows.removeViewImmediate(calibrationView); }
+                catch (RuntimeException ignored) {}
+            }
+            calibrationView = null;
+            calibrationParams = null;
+            if (panel != null && panel.getParent() == null) {
+                try { windows.addView(panel, panelParams); }
+                catch (RuntimeException ignored) {}
+            }
+            toast("Calibration overlay unavailable");
+        }
+    }
+
+    private void finishManualCalibration(float centreX, float centreY,
+                                         float outerRadiusPx, boolean cancel) {
+        if (calibrationView == null) return;
+        if (!cancel) {
+            int[] size = SwipeStore.screen(this);
+            float nx = centreX / Math.max(1f, size[0]);
+            float ny = centreY / Math.max(1f, size[1]);
+            float nr = outerRadiusPx / Math.max(1f, size[0]);
+            if (!SwipeStore.saveManualBoard(this, nx, ny, nr)) {
+                toast("Invalid points: tap centre and outer white rim again");
+                calibrationView.resetCalibration();
+                return;
+            }
+            boardPose = null;
+            visualTracker.reset();
+            status = "VIDEO CURVE ready · board calibrated";
+            boardCaptureIssue = "Manual centre set. VIDEO CURVE ON (no screenshots)";
+            toast("Calibration saved. Press PLAY at the start of the round.");
+        } else {
+            status = "Calibration cancelled · saved swipe unchanged";
+        }
+        try { windows.removeViewImmediate(calibrationView); }
+        catch (RuntimeException ignored) {}
+        calibrationView = null;
+        calibrationParams = null;
+        refresh();
+    }
+
+    private final class ManualCalibrationView extends View {
+        private final Paint indicator = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] size = SwipeStore.screen(ControlOverlayService.this);
+        private boolean centreSet;
+        private float centreX, centreY;
+        private float radius;
+
+        ManualCalibrationView() {
+            super(ControlOverlayService.this);
+            setContentDescription(
+                    "Tap the centre of the dartboard bull, then the outer white rim");
+        }
+
+        void resetCalibration() {
+            centreSet = false;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            canvas.drawColor(0x19000000);
+            indicator.setStyle(Paint.Style.FILL);
+            indicator.setTypeface(Typeface.DEFAULT_BOLD);
+            indicator.setTextSize(dp(14));
+            indicator.setColor(Color.WHITE);
+            canvas.drawText(centreSet
+                    ? "2/2  TAP the OUTER WHITE RIM (any direction)"
+                    : "1/2  TAP the BULL (board centre)",
+                    dp(12), dp(64), indicator);
+            indicator.setTextSize(dp(11));
+            canvas.drawText("Calibrate when the board is at its starting size",
+                    dp(12), dp(85), indicator);
+            indicator.setColor(0xFFFB923C);
+            canvas.drawText("× Cancel at top-right", dp(12), dp(108), indicator);
+            if (centreSet) {
+                // Screen coordinates are converted to overlay local pixels.
+                int[] location = new int[2];
+                getLocationOnScreen(location);
+                float x = centreX - location[0], y = centreY - location[1];
+                indicator.setColor(0xFF22D3EE);
+                indicator.setStyle(Paint.Style.STROKE);
+                indicator.setStrokeWidth(dp(2));
+                canvas.drawCircle(x, y, dp(11), indicator);
+                canvas.drawLine(x - dp(22), y, x + dp(22), y, indicator);
+                canvas.drawLine(x, y - dp(22), x, y + dp(22), indicator);
+                indicator.setStyle(Paint.Style.FILL);
+            }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() != MotionEvent.ACTION_UP) return true;
+            float x = event.getRawX(), y = event.getRawY();
+            if (x > size[0] - dp(95) && y < dp(135)) {
+                finishManualCalibration(0f, 0f, 0f, true);
+                return true;
+            }
+            if (!centreSet) {
+                centreX = x; centreY = y;
+                centreSet = true;
+                invalidate();
+                toast("Centre set. Tap the outer white ring.");
+                return true;
+            }
+            radius = (float)Math.hypot(x - centreX, y - centreY);
+            if (radius < size[0] * .06f || radius > size[0] * .65f) {
+                toast("Tap the outer ring, not near the bull or outside board");
+                return true;
+            }
+            finishManualCalibration(centreX, centreY, radius, false);
+            return true;
+        }
+    }
+
     private final class CaptureView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final ArrayList<SwipeStore.Sample> samples = new ArrayList<>();
