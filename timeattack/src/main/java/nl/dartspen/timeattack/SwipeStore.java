@@ -13,7 +13,7 @@ import java.util.ArrayList;
 /** Only this standalone app's own, explicitly captured touch samples. */
 final class SwipeStore {
     static final String PREFERENCES = "time_attack_settings";
-    static final int MIN_DELAY_MS = 100;
+    static final int MIN_DELAY_MS = 0;
     static final int MAX_DELAY_MS = 4000;
     static final int MAX_SAMPLES = 180;
     // 0 is the user-selected Unlimited mode; it ends only via STOP/close
