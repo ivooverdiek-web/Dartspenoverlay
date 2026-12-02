@@ -66,7 +66,7 @@ final class BoardVisualTracker {
     private static int pixel(int[] argb, int w, int h, float x, float y) {
         int xx = Math.round(x), yy = Math.round(y);
         if (xx < 0 || xx >= w || yy < 0 || yy >= h) return -1;
-        return argb[yy * w + xx];
+        return argb[yy * w + xx] & 0x00FFFFFF;
     }
     private static int brightness(int color) {
         return (((color >> 16) & 255) * 77 +
