@@ -4,10 +4,10 @@ import android.os.SystemClock;
 
 /**
  * Lightweight, entirely on-device dartboard tracker.  No screenshots are
- * stored or uploaded.  The thin white rim supplies scale/centre; matching
- * the dartboard's colored segments and number ring across successive frames
- * supplies rotation. The board in the provided Time Attack video contracts
- * from about 265 to 155px radius and turns ~2 degrees/second.
+ * stored or uploaded.  The bright green outer rim supplies scale/centre;
+ * matching the white number-ring shapes across successive frames estimates
+ * rotation. The detector waits for the full-size board after the intro zoom
+ * rather than calibrating on the tiny initial board.
  *
  * The detector does NOT claim to know the game's dart flight physics; its
  * translation of the swipe is an optional, user-tunable experimental aid.
