@@ -24,6 +24,8 @@ final class SwipeStore {
     private static final String KEY_RECORDING = "recorded_gesture_v1";
     private static final String KEY_PREVIOUS = "recorded_gesture_previous_v1";
     static final String KEY_SPEED = "swipe_speed_percent";
+    static final String KEY_AUTO_BOARD = "adaptive_board_enabled";
+    static final String KEY_BOARD_STRENGTH = "adaptive_board_strength";
     static final String KEY_DELAY = "delay_ms";
     static final String KEY_RANDOM = "random_percent";
     static final String KEY_REPEAT = "repeat_count";
@@ -53,6 +55,14 @@ final class SwipeStore {
 
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+    }
+
+    static boolean autoBoardEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_AUTO_BOARD, false);
+    }
+
+    static int boardStrength(Context context) {
+        return Math.max(0, Math.min(150, prefs(context).getInt(KEY_BOARD_STRENGTH, 100)));
     }
 
     static int speedPercent(Context context) {
