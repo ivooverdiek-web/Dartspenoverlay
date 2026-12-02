@@ -26,6 +26,10 @@ final class SwipeStore {
     static final String KEY_SPEED = "swipe_speed_percent";
     static final String KEY_AUTO_BOARD = "adaptive_board_enabled";
     static final String KEY_BOARD_STRENGTH = "adaptive_board_strength";
+    static final String KEY_MANUAL_CURVE = "manual_board_curve_enabled";
+    private static final String KEY_MANUAL_X = "manual_board_center_x";
+    private static final String KEY_MANUAL_Y = "manual_board_center_y";
+    private static final String KEY_MANUAL_RADIUS = "manual_board_radius_fraction";
     static final String KEY_DELAY = "delay_ms";
     static final String KEY_RANDOM = "random_percent";
     static final String KEY_REPEAT = "repeat_count";
@@ -55,6 +59,56 @@ final class SwipeStore {
 
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+    }
+
+    /** Manual fallback for devices that deny accessibility screen capture.
+     * Calibrates only board geometry; never changes the saved throw. */
+    static boolean manualCurveEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_MANUAL_CURVE, false);
+    }
+
+    static boolean hasManualBoard(Context context) {
+        SharedPreferences p = prefs(context);
+        return p.contains(KEY_MANUAL_X) && p.contains(KEY_MANUAL_Y)
+                && p.contains(KEY_MANUAL_RADIUS);
+    }
+
+    static boolean saveManualBoard(Context context, float x, float y, float radius) {
+        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(radius)
+                || x < .05f || x > .95f || y < .05f || y > .95f
+                || radius < .06f || radius > .65f) return false;
+        return prefs(context).edit()
+                .putFloat(KEY_MANUAL_X, x)
+                .putFloat(KEY_MANUAL_Y, y)
+                .putFloat(KEY_MANUAL_RADIUS, radius)
+                .putBoolean(KEY_MANUAL_CURVE, true)
+                .putBoolean(KEY_AUTO_BOARD, false).commit();
+    }
+
+    static BoardVisualTracker.Pose manualPose(Context context, long runStartMs) {
+        if (!hasManualBoard(context)) return null;
+        float secs = Math.max(0f,
+                (android.os.SystemClock.elapsedRealtime() - runStartMs) / 1000f);
+        // Based on the visible board-size curve in the supplied 60-second
+        // Time Attack clip. This is a timed estimate, NOT visual recognition.
+        final float[] sec = {0f, 10f, 20f, 30f, 40f, 50f, 60f};
+        final float[] scale = {1f, .92f, .81f, .70f, .62f, .59f, .58f};
+        float ratio = scale[scale.length - 1];
+        for (int i = 1; i < sec.length; i++) {
+            if (secs <= sec[i]) {
+                float t = (secs - sec[i-1]) / (sec[i] - sec[i-1]);
+                ratio = scale[i-1] + t * (scale[i] - scale[i-1]);
+                break;
+            }
+        }
+        SharedPreferences p = prefs(context);
+        float cx = p.getFloat(KEY_MANUAL_X, .5f);
+        float cy = p.getFloat(KEY_MANUAL_Y, .43f);
+        // Video shows a small downward shift as the camera zooms out.
+        float currentY = Math.max(.02f, Math.min(.98f,
+                cy + .016f * Math.min(1f, secs / 50f)));
+        return new BoardVisualTracker.Pose(cx, currentY, cx, cy,
+                ratio, -2f * Math.min(60f, secs), 1f);
     }
 
     static boolean autoBoardEnabled(Context context) {
