@@ -91,7 +91,8 @@ final class BoardVisualTracker {
         final boolean first = latest == null;
         final float midX = first ? hintX * width : latest.cx * width;
         final float midY = first ? hintY * height : latest.cy * height;
-        int lowRadius = Math.max(42, Math.round(width * (first ? .36f : .22f)));
+        int lowRadius = Math.max(42, Math.round(width * (first ?
+                (hintRadius > 0f ? .10f : .36f) : .22f)));
         int maxRadius = Math.min(Math.round(width * .54f), height / 2);
         // CAL defines the initial rim, but the live detector still measures
         // new radii each frame; nothing is locked to the marked size.
