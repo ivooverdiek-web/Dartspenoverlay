@@ -972,6 +972,58 @@ public final class ControlOverlayService extends Service {
 
     /** One-shot diagnostic. Uses a fresh tracker and never changes the
      * user's saved swipe, runtime calibration, or replay state. */
+    /** Manual hint is only valid for this session and the board currently
+     * shown. It is not saved with the recorded swipe and never throws a dart. */
+    private void openBoardCalibration() {
+        if (playing || recording || swipeEditor != null || boardCalibration != null) {
+            toast("Press STOP and close the editor before calibration");
+            return;
+        }
+        boardCalibration = new BoardCalibrationView(this,
+                new BoardCalibrationView.Listener() {
+                    @Override public void onCalibrated(
+                            float cx, float cy, float radiusFraction) {
+                        boardHintX = cx;
+                        boardHintY = cy;
+                        boardHintRadius = radiusFraction;
+                        boardCaptureIssue = "Circle marked: tap TEST, then PLAY";
+                        closeBoardCalibration();
+                        toast("Board marked. Tap TEST; your swipe is unchanged");
+                    }
+                    @Override public void onCancelled() {
+                        closeBoardCalibration();
+                        toast("Board calibration cancelled");
+                    }
+                });
+        boardCalibrationParams = new WindowManager.LayoutParams(-1, -1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        boardCalibrationParams.gravity = Gravity.TOP | Gravity.LEFT;
+        try {
+            windows.addView(boardCalibration, boardCalibrationParams);
+            if (panel != null) panel.setVisibility(View.GONE);
+            toast("Tap centre of the dartboard, then the outside circle");
+        } catch (RuntimeException error) {
+            boardCalibration = null;
+            boardCalibrationParams = null;
+            if (panel != null) panel.setVisibility(View.VISIBLE);
+            toast("Calibration overlay could not open");
+        }
+    }
+
+    private void closeBoardCalibration() {
+        if (boardCalibration != null) {
+            try { windows.removeViewImmediate(boardCalibration); }
+            catch (RuntimeException ignored) {}
+            boardCalibration = null;
+        }
+        boardCalibrationParams = null;
+        if (panel != null) panel.setVisibility(View.VISIBLE);
+        refresh();
+    }
+
     private void testBoardDetection() {
         if (playing || recording || swipeEditor != null) {
             toast("Stop replay and close editing before TEST BOARD");
@@ -1209,6 +1261,11 @@ public final class ControlOverlayService extends Service {
         recording = false;
         generation++;
         handler.removeCallbacksAndMessages(null);
+        if (boardCalibration != null) {
+            try { windows.removeViewImmediate(boardCalibration); }
+            catch (RuntimeException ignored) {}
+            boardCalibration = null;
+        }
         if (capture != null) {
             try { windows.removeViewImmediate(capture); }
             catch (RuntimeException ignored) {}
