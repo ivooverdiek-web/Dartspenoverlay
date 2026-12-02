@@ -10,6 +10,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.PointF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -53,7 +54,20 @@ public final class ControlOverlayService extends Service {
     private WindowManager.LayoutParams panelParams;
     private CaptureView capture;
     private TextView statusText, settingsText, playButton, settingsToggle;
-    private TextView delayValue, randomValue, repeatValue;
+    private TextView delayValue, randomValue, repeatValue, speedValue;
+    private TextView editorModeValue, editorStepValue, editorDurationValue,
+            editorDurationStepValue, editorTestButton, editorSaveButton;
+    private TextView editOpenButton, restorePreviousButton;
+    private LinearLayout editorControlsPanel;
+    private SwipePathEditorView swipeEditor;
+    private WindowManager.LayoutParams swipeEditorParams;
+    private SwipeStore.Recording editingSource;
+    private long editedDurationMs;
+    private int editorStepIndex = 1, editorDurationStepIndex = 1;
+    private static final float[] EDIT_STEPS_DP = {0.5f, 1f, 2f, 5f};
+    private static final long[] DURATION_STEPS_MS = {10L, 100L, 1000L};
+    private boolean editTesting;
+    private int editTestGeneration;
     private LinearLayout settingsPanel;
     private boolean settingsExpanded;
     private String status = "Ready";
@@ -147,10 +161,18 @@ public final class ControlOverlayService extends Service {
         close.setContentDescription("Stop and close Time Attack");
         header.addView(close, new LinearLayout.LayoutParams(dp(27), dp(27)));
         close.setOnClickListener(v -> {
+            if (swipeEditor != null) {
+                toast("Use SAVE or CANCEL before closing the swipe editor");
+                return;
+            }
             stopRun("Stopped");
             stopSelf();
         });
         settingsToggle.setOnClickListener(v -> {
+            if (swipeEditor != null) {
+                toast("Finish editing with SAVE or CANCEL");
+                return;
+            }
             settingsExpanded = !settingsExpanded;
             SwipeStore.prefs(this).edit()
                     .putBoolean("floating_settings_expanded", settingsExpanded).apply();
@@ -230,6 +252,42 @@ public final class ControlOverlayService extends Service {
             return true;
         });
 
+        LinearLayout speedRow = settingRow();
+        settingsPanel.addView(speedRow);
+        speedValue = settingLabel(speedRow, "Speed", "−", "+",
+                () -> shiftSpeed(-5), () -> shiftSpeed(5),
+                () -> shiftSpeed(-20), () -> shiftSpeed(20));
+
+        LinearLayout editLaunchRow = settingRow();
+        settingsPanel.addView(editLaunchRow);
+        editOpenButton = cell("✎ EDIT SWIPE", 0xFF075985);
+        editOpenButton.setTextSize(11f);
+        editLaunchRow.addView(editOpenButton,
+                new LinearLayout.LayoutParams(0, dp(30), 1f));
+        editOpenButton.setOnClickListener(v -> openSwipeEditor());
+        restorePreviousButton = cell("↶ OLD", 0xFF334155);
+        restorePreviousButton.setTextSize(10f);
+        editLaunchRow.addView(restorePreviousButton,
+                new LinearLayout.LayoutParams(dp(54), dp(30)));
+        restorePreviousButton.setContentDescription(
+                "Restore the recording from before the last editor save");
+        restorePreviousButton.setOnClickListener(v -> {
+            if (playing || recording || swipeEditor != null) {
+                toast("Stop playback and close the editor first");
+                return;
+            }
+            if (SwipeStore.restorePrevious(this)) {
+                status = "Previous swipe restored";
+                refresh();
+            } else toast("No previous saved edit available");
+        });
+
+        // Expanded precision controls appear only while a swipe is being
+        // edited. Normal PLAY/STOP overlay stays tiny.
+        editorControlsPanel = createEditorControls();
+        editorControlsPanel.setVisibility(View.GONE);
+        panel.addView(editorControlsPanel);
+
         statusText = new TextView(this);
         statusText.setTextSize(9.5f);
         statusText.setSingleLine(true);
@@ -293,8 +351,14 @@ public final class ControlOverlayService extends Service {
 
     private void showSettings() {
         if (settingsPanel == null) return;
-        settingsPanel.setVisibility(settingsExpanded ? View.VISIBLE : View.GONE);
-        settingsToggle.setText(settingsExpanded ? "⚙▲" : "⚙");
+        boolean editing = swipeEditor != null;
+        settingsPanel.setVisibility(!editing && settingsExpanded ? View.VISIBLE : View.GONE);
+        editorControlsPanel.setVisibility(editing ? View.VISIBLE : View.GONE);
+        settingsToggle.setText(editing ? "✎" : settingsExpanded ? "⚙▲" : "⚙");
+        if (panelParams != null) {
+            int[] size = SwipeStore.screen(this);
+            panelParams.width = Math.min(size[0] - dp(8), dp(editing ? 222 : 178));
+        }
         if (panel != null && panelParams != null) {
             try { windows.updateViewLayout(panel, panelParams); }
             catch (RuntimeException ignored) {}
@@ -314,6 +378,13 @@ public final class ControlOverlayService extends Service {
         int now = SwipeStore.randomPercent(this);
         int next = Math.max(0, Math.min(50, now + changePercent));
         SwipeStore.prefs(this).edit().putInt(SwipeStore.KEY_RANDOM, next).apply();
+        refresh();
+    }
+
+    private void shiftSpeed(int change) {
+        int now = SwipeStore.speedPercent(this);
+        int next = Math.max(10, Math.min(100, now + change));
+        SwipeStore.prefs(this).edit().putInt(SwipeStore.KEY_SPEED, next).apply();
         refresh();
     }
 
@@ -362,16 +433,31 @@ public final class ControlOverlayService extends Service {
                 SwipeStore.repeatLabel(SwipeStore.repeats(this)));
         delayValue.setText(base + "ms");
         randomValue.setText("±" + jitter + "%");
+        speedValue.setText(SwipeStore.speedPercent(this) + "%");
         repeatValue.setText(SwipeStore.repeats(this) == SwipeStore.UNLIMITED
                 ? "∞ Unlimited" : SwipeStore.repeats(this) + " ↻");
         statusText.setText(status + (stored == null ? " · REC first" : ""));
-        playButton.setEnabled(!playing && !recording && stored != null);
+        playButton.setEnabled(!playing && !recording && swipeEditor == null && stored != null);
+        editOpenButton.setEnabled(!playing && !recording && stored != null);
+        editOpenButton.setAlpha(editOpenButton.isEnabled() ? 1f : .45f);
+        restorePreviousButton.setEnabled(!playing && !recording
+                && SwipeStore.hasPrevious(this));
+        restorePreviousButton.setAlpha(restorePreviousButton.isEnabled() ? 1f : .45f);
+        if (editorTestButton != null) {
+            editorTestButton.setEnabled(swipeEditor != null && !editTesting);
+            editorSaveButton.setEnabled(swipeEditor != null && !editTesting);
+            refreshEditorLabels();
+        }
         playButton.setAlpha(playButton.isEnabled() ? 1f : .45f);
         updateNotification();
     }
 
     private void startCapture() {
         if (recording || panel == null) return;
+        if (swipeEditor != null) {
+            toast("Use SAVE or CANCEL before recording another swipe");
+            return;
+        }
         stopRun("Recording");
         recording = true;
         capture = new CaptureView();
@@ -501,7 +587,7 @@ public final class ControlOverlayService extends Service {
     }
 
     private void startRun() {
-        if (playing || recording) return;
+        if (playing || recording || swipeEditor != null) return;
         SwipeStore.Recording swipe = SwipeStore.load(this);
         if (swipe == null) {
             status = "Record one gesture first";
@@ -561,14 +647,16 @@ public final class ControlOverlayService extends Service {
         handler.post(() -> {
             if (!playing || generation != turn) return;
             final boolean[] delivered = {false};
+            final SwipeStore.Recording playback = SwipeStore.atSpeed(swipe,
+                    SwipeStore.speedPercent(this));
             // Safety recovery if Android never reports a gesture result.
             handler.postDelayed(() -> {
                 if (playing && generation == turn && !delivered[0]) {
                     delivered[0] = true;
                     finishOne(turn, swipe, false);
                 }
-            }, swipe.durationMs + 8000L);
-            ReplayAccessibilityService.send(swipe, display[0], display[1],
+            }, playback.durationMs + 8000L);
+            ReplayAccessibilityService.send(playback, display[0], display[1],
                     success -> {
                         if (delivered[0]) return;
                         delivered[0] = true;
@@ -592,6 +680,7 @@ public final class ControlOverlayService extends Service {
     }
 
     private void stopRun(String message) {
+        if (editTesting) finishEditorTest(false, editTestGeneration);
         playing = false;
         generation++;
         status = message;
@@ -626,6 +715,11 @@ public final class ControlOverlayService extends Service {
             try { windows.removeViewImmediate(capture); }
             catch (RuntimeException ignored) {}
             capture = null;
+        }
+        if (swipeEditor != null) {
+            try { windows.removeViewImmediate(swipeEditor); }
+            catch (RuntimeException ignored) {}
+            swipeEditor = null;
         }
         if (panel != null) {
             try { windows.removeViewImmediate(panel); }
