@@ -76,6 +76,7 @@ public final class ControlOverlayService extends Service {
     private BoardVisualTracker.Pose boardPose;
     private int boardFrameFailures;
     private long boardWaitingAt;
+    private String boardCaptureIssue = "Waiting for screenshot";
     private String status = "Ready";
     private boolean playing, recording;
     private int generation, completed, repetitions;
@@ -274,6 +275,13 @@ public final class ControlOverlayService extends Service {
                 "Enable visual correction for a shrinking rotating dartboard");
         autoRow.addView(autoBoardButton, new LinearLayout.LayoutParams(
                 0, dp(30), 1f));
+        TextView testBoardButton = cell("TEST", 0xFF075985);
+        testBoardButton.setTextSize(10f);
+        testBoardButton.setContentDescription(
+                "Test screenshot and dartboard recognition without throwing");
+        autoRow.addView(testBoardButton,
+                new LinearLayout.LayoutParams(dp(42), dp(30)));
+        testBoardButton.setOnClickListener(v -> testBoardDetection());
         autoBoardButton.setOnClickListener(v -> {
             boolean next = !SwipeStore.autoBoardEnabled(this);
             SwipeStore.prefs(this).edit()
@@ -281,6 +289,7 @@ public final class ControlOverlayService extends Service {
             if (playing && next) startBoardTracking(generation);
             if (!next) {
                 boardPose = null;
+                boardCaptureIssue = "Auto Board disabled";
                 visualTracker.reset();
             }
             refresh();
@@ -782,7 +791,7 @@ public final class ControlOverlayService extends Service {
                     "% " + Math.round(boardPose.rotation) + "°  · " +
                     SwipeStore.repeatLabel(SwipeStore.repeats(this)));
         } else if (auto && playing) {
-            settingsText.setText("Looking for dartboard...");
+            settingsText.setText(boardCaptureIssue);
         }
         boardStrengthValue.setText(SwipeStore.boardStrength(this) + "%");
         repeatValue.setText(SwipeStore.repeats(this) == SwipeStore.UNLIMITED
@@ -937,9 +946,45 @@ public final class ControlOverlayService extends Service {
         }
     }
 
+    /** One-shot diagnostic. Uses a fresh tracker and never changes the
+     * user's saved swipe, runtime calibration, or replay state. */
+    private void testBoardDetection() {
+        if (playing || recording || swipeEditor != null) {
+            toast("Stop replay and close editing before TEST BOARD");
+            return;
+        }
+        if (!ReplayAccessibilityService.isAvailable()) {
+            toast("Enable Mini Accessibility replay first");
+            return;
+        }
+        toast("Checking visible board...");
+        ReplayAccessibilityService.captureBoard((pixels, width, height, error) -> {
+            if (error != null) {
+                boardCaptureIssue = error;
+                toast("BOARD TEST: " + error);
+                return;
+            }
+            if (pixels == null) {
+                toast("BOARD TEST: no screen pixels");
+                return;
+            }
+            BoardVisualTracker.Pose test = new BoardVisualTracker()
+                    .update(pixels, width, height);
+            if (test == null) {
+                boardCaptureIssue = "Image received · board rim not found";
+                toast("BOARD TEST: screen received but rim not found");
+            } else {
+                boardCaptureIssue = "Board detected";
+                toast("BOARD FOUND: " + width + "x" + height
+                        + ", confidence " + Math.round(test.confidence * 100f) + "%");
+            }
+        });
+    }
+
     private void startBoardTracking(int turn) {
         boardPose = null;
         boardFrameFailures = 0;
+        boardCaptureIssue = "Waiting for screenshot";
         visualTracker.reset();
         boardWaitingAt = SystemClock.elapsedRealtime();
         takeBoardFrame(turn);
@@ -948,7 +993,7 @@ public final class ControlOverlayService extends Service {
     private void takeBoardFrame(int turn) {
         if (!playing || generation != turn || !SwipeStore.autoBoardEnabled(this))
             return;
-        boolean accepted = ReplayAccessibilityService.captureBoard((pixels, width, height) -> {
+        boolean accepted = ReplayAccessibilityService.captureBoard((pixels, width, height, error) -> {
             if (!playing || generation != turn || !SwipeStore.autoBoardEnabled(this))
                 return;
             BoardVisualTracker.Pose updated = (pixels == null) ? null :
@@ -956,23 +1001,33 @@ public final class ControlOverlayService extends Service {
             if (updated != null) {
                 boardPose = updated;
                 boardFrameFailures = 0;
+                boardCaptureIssue = "";
                 boardWaitingAt = SystemClock.elapsedRealtime();
             } else {
                 boardFrameFailures++;
+                boardCaptureIssue = error != null ? error :
+                        "Image received · board rim not found";
+                // Android explicitly denied screenshot access: show why, do
+                // not keep retrying and never replay onto an unknown screen.
+                if (error != null && (error.contains("(2)") ||
+                        error.contains("(6)") || error.contains("required"))) {
+                    toast(boardCaptureIssue);
+                    stopRun("Auto Board: " + boardCaptureIssue);
+                    return;
+                }
             }
-            // If screens are unavailable, don't replay blind indefinitely.
-            // Some games use FLAG_SECURE: in that case AUTO BOARD won't work.
             if (boardFrameFailures > 5 &&
                     SystemClock.elapsedRealtime() - boardWaitingAt > 3000L) {
-                stopRun("No visible board · automatic replay stopped");
+                toast("AUTO BOARD: " + boardCaptureIssue);
+                stopRun("Auto Board: " + boardCaptureIssue);
                 return;
             }
             refresh();
-            handler.postDelayed(() -> takeBoardFrame(turn), 850L);
+            handler.postDelayed(() -> takeBoardFrame(turn), 1000L);
         });
-        if (!accepted) {
-            stopRun("Enable Accessibility screenshot access for AUTO BOARD");
-            toast("Re-enable the Time Attack Accessibility service in Android settings");
+        if (!accepted && playing && generation == turn) {
+            toast("AUTO BOARD: " + boardCaptureIssue);
+            stopRun("Auto Board: " + boardCaptureIssue);
         }
     }
 
@@ -1037,10 +1092,10 @@ public final class ControlOverlayService extends Service {
                 (detected == null ||
                 SystemClock.elapsedRealtime() - detected.whenMs > 3000L)) {
             if (SystemClock.elapsedRealtime() - boardWaitingAt > 6000L) {
-                stopRun("Board lost · stopped for safety");
-                toast("Board not detected. Disable AUTO BOARD or recalibrate.");
+                toast("AUTO BOARD: " + boardCaptureIssue);
+                stopRun("Auto Board: " + boardCaptureIssue);
             } else {
-                status = "Detecting board...";
+                status = "Detecting: " + boardCaptureIssue;
                 refresh();
                 handler.postDelayed(() -> executeNext(turn, swipe), 170L);
             }
