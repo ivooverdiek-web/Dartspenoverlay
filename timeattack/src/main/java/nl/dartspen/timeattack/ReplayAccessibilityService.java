@@ -22,55 +22,91 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ReplayAccessibilityService extends AccessibilityService {
     interface Result { void finished(boolean success); }
-    interface BoardFrame { void captured(int[] argb, int width, int height); }
+    interface BoardFrame {
+        void captured(int[] argb, int width, int height, String error);
+    }
 
     private static volatile ReplayAccessibilityService current;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     static boolean isAvailable() { return current != null; }
 
-    /** Android 11+ accessibility screenshot API, opt-in and processed locally.
-     * Only used while the user has switched AUTO BOARD on and pressed PLAY. */
+    /** Android 11+ screenshot API. A screenshot is always returned as a
+     * HARDWARE Bitmap, so raw getPixels() must be done on an ARGB_8888 COPY.
+     * Images are processed only in RAM and never stored or transmitted. */
     static boolean captureBoard(BoardFrame callback) {
         ReplayAccessibilityService service = current;
-        if (service == null || Build.VERSION.SDK_INT < 30 || callback == null)
+        if (callback == null) return false;
+        if (service == null) {
+            callback.captured(null, 0, 0, "Accessibility disconnected");
             return false;
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            callback.captured(null, 0, 0, "Android 11+ required");
+            return false;
+        }
         try {
             service.takeScreenshot(Display.DEFAULT_DISPLAY,
                     service.getMainExecutor(), new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult result) {
                     HardwareBuffer buffer = result.getHardwareBuffer();
+                    Bitmap hardware = null, software = null, small = null;
                     try {
-                        Bitmap hardware = Bitmap.wrapHardwareBuffer(
-                                buffer, result.getColorSpace());
-                        if (hardware == null) {
-                            callback.captured(null, 0, 0);
+                        if (buffer == null) {
+                            callback.captured(null, 0, 0, "Screenshot buffer empty");
                             return;
                         }
-                        // Cap memory/CPU use: screenshots are never saved and
-                        // pixels are discarded immediately after ring tracking.
-                        int w = Math.min(570, hardware.getWidth());
-                        int h = Math.round(hardware.getHeight() *
-                                w / (float)hardware.getWidth());
-                        Bitmap small = Bitmap.createScaledBitmap(
-                                hardware, w, h, true);
+                        hardware = Bitmap.wrapHardwareBuffer(
+                                buffer, result.getColorSpace());
+                        if (hardware == null) {
+                            callback.captured(null, 0, 0, "Screenshot bitmap unavailable");
+                            return;
+                        }
+                        // CRITICAL: Bitmap.getPixels throws on Config.HARDWARE.
+                        // Convert before scaling so every device returns a
+                        // readable, CPU-backed bitmap.
+                        software = hardware.copy(Bitmap.Config.ARGB_8888, false);
+                        if (software == null) {
+                            callback.captured(null, 0, 0, "Screenshot pixel copy failed");
+                            return;
+                        }
+                        int w = Math.min(570, software.getWidth());
+                        int h = Math.max(1, Math.round(software.getHeight() *
+                                w / (float)software.getWidth()));
+                        small = Bitmap.createScaledBitmap(software, w, h, true);
                         int[] pixels = new int[w * h];
                         small.getPixels(pixels, 0, w, 0, 0, w, h);
-                        if (small != hardware) small.recycle();
-                        callback.captured(pixels, w, h);
+                        callback.captured(pixels, w, h, null);
                     } catch (RuntimeException e) {
-                        callback.captured(null, 0, 0);
+                        callback.captured(null, 0, 0,
+                                "Screenshot decode: " + e.getClass().getSimpleName());
                     } finally {
-                        buffer.close();
+                        if (small != null && small != software) small.recycle();
+                        if (software != null) software.recycle();
+                        if (hardware != null) hardware.recycle();
+                        if (buffer != null) buffer.close();
                     }
                 }
                 @Override public void onFailure(int errorCode) {
-                    callback.captured(null, 0, 0);
+                    String reason;
+                    switch (errorCode) {
+                        case ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS:
+                            reason = "Screenshot permission missing (2)"; break;
+                        case ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT:
+                            reason = "Screenshot rate limited (3)"; break;
+                        case ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY:
+                            reason = "Screenshot display unavailable (4)"; break;
+                        case 5: reason = "Screenshot window unavailable (5)"; break;
+                        case 6: reason = "Game blocks screenshots (6)"; break;
+                        default: reason = "Android screenshot error (" + errorCode + ")";
+                    }
+                    callback.captured(null, 0, 0, reason);
                 }
             });
             return true;
         } catch (RuntimeException e) {
-            callback.captured(null, 0, 0);
+            callback.captured(null, 0, 0,
+                    "Screenshot request: " + e.getClass().getSimpleName());
             return false;
         }
     }
