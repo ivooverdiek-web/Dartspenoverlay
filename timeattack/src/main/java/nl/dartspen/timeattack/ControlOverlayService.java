@@ -318,6 +318,304 @@ public final class ControlOverlayService extends Service {
         }
     }
 
+    /** Full editing controls appear only while editing; the small floating
+     * PLAY / STOP control is unchanged when the editor is closed. */
+    private LinearLayout createEditorControls() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        TextView heading = cell("Edit recorded swipe · unsaved", 0xFF1A2535);
+        heading.setTextSize(10f);
+        root.addView(heading, new LinearLayout.LayoutParams(-1, dp(25)));
+
+        // These three actions are pinned at the top, like Darts Snap 3.5.
+        LinearLayout actions = settingRow();
+        root.addView(actions);
+        editorTestButton = editorButton(actions, "▶ TEST", 0xFF0369A1,
+                () -> testEditedSwipe());
+        editorSaveButton = editorButton(actions, "✓ SAVE", 0xFF166534,
+                () -> finishSwipeEdit(true));
+        editorButton(actions, "× CANCEL", 0xFF7F1D1D,
+                () -> finishSwipeEdit(false));
+
+        LinearLayout modeRow = settingRow();
+        root.addView(modeRow);
+        editorModeValue = editorButton(modeRow, "Whole", 0xFF334155,
+                () -> {
+                    if (swipeEditor == null || editTesting) return;
+                    swipeEditor.setMode((swipeEditor.getMode() + 1) % 3);
+                    refreshEditorLabels();
+                });
+        editorStepValue = editorButton(modeRow, "1 dp", 0xFF334155,
+                () -> {
+                    if (swipeEditor == null || editTesting) return;
+                    editorStepIndex = (editorStepIndex + 1) % EDIT_STEPS_DP.length;
+                    refreshEditorLabels();
+                });
+        editorButton(modeRow, "↶", 0xFF334155, () -> editAction("undo"));
+        editorButton(modeRow, "Reset", 0xFF7C2D12, () -> editAction("reset"));
+
+        LinearLayout arrows = settingRow();
+        root.addView(arrows);
+        editorButton(arrows, "←", 0xFF334155, () -> editAction("left"));
+        editorButton(arrows, "↑", 0xFF334155, () -> editAction("up"));
+        editorButton(arrows, "↓", 0xFF334155, () -> editAction("down"));
+        editorButton(arrows, "→", 0xFF334155, () -> editAction("right"));
+
+        LinearLayout geometry = settingRow();
+        root.addView(geometry);
+        editorButton(geometry, "↶0.25°", 0xFF334155,
+                () -> editAction("rotateLeft"));
+        editorButton(geometry, "↷0.25°", 0xFF334155,
+                () -> editAction("rotateRight"));
+        editorButton(geometry, "−0.5%", 0xFF334155,
+                () -> editAction("shorter"));
+        editorButton(geometry, "+0.5%", 0xFF334155,
+                () -> editAction("longer"));
+
+        LinearLayout duration = settingRow();
+        root.addView(duration);
+        editorButton(duration, "−", 0xFF334155,
+                () -> editAction("durationMinus"));
+        editorDurationValue = editorButton(duration, "Duration", 0xFF1A2535,
+                () -> editAction("durationStep"));
+        editorButton(duration, "+", 0xFF334155,
+                () -> editAction("durationPlus"));
+        editorDurationStepValue = editorButton(duration, "100ms", 0xFF334155,
+                () -> editAction("durationStep"));
+
+        TextView note = cell(
+                "Drag yellow line / cyan start / orange end on the game screen.",
+                0xFF1A2535);
+        note.setTextSize(9f);
+        note.setPadding(dp(3), dp(3), dp(3), dp(3));
+        note.setMaxLines(3);
+        root.addView(note, new LinearLayout.LayoutParams(-1, -2));
+        return root;
+    }
+
+    private TextView editorButton(LinearLayout parent, String label, int color,
+                                  Runnable action) {
+        TextView button = cell(label, color);
+        button.setTextSize(10f);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(31), 1f);
+        p.setMargins(dp(1), dp(1), dp(1), dp(1));
+        parent.addView(button, p);
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private void refreshEditorLabels() {
+        if (swipeEditor == null || editorModeValue == null) return;
+        String[] modes = {"Whole", "Start", "End"};
+        editorModeValue.setText(modes[swipeEditor.getMode()]);
+        editorStepValue.setText(EDIT_STEPS_DP[editorStepIndex] + "dp");
+        editorDurationValue.setText(editedDurationMs + "ms");
+        editorDurationStepValue.setText("±" +
+                DURATION_STEPS_MS[editorDurationStepIndex] + "ms");
+        editorTestButton.setAlpha(editTesting ? .45f : 1f);
+        editorSaveButton.setAlpha(editTesting ? .45f : 1f);
+    }
+
+    /** Edit only this app's saved recording. No original data is changed
+     * until a successful explicit SAVE. */
+    private void openSwipeEditor() {
+        if (playing || recording || swipeEditor != null) {
+            toast("Stop playback or recording first");
+            return;
+        }
+        SwipeStore.Recording source = SwipeStore.load(this);
+        if (source == null) {
+            toast("Record a tap or swipe with REC first");
+            return;
+        }
+        int[] screen = SwipeStore.screen(this);
+        if (!SwipeStore.compatibleOrientation(source, screen[0], screen[1])) {
+            toast("Screen orientation changed. Edit in the recorded orientation.");
+            return;
+        }
+        ArrayList<PointF> path = new ArrayList<>();
+        for (SwipeStore.Sample sample : source.samples)
+            path.add(new PointF(sample.x, sample.y));
+        editingSource = source;
+        editedDurationMs = source.durationMs;
+        editorStepIndex = 1;
+        editorDurationStepIndex = 1;
+        swipeEditor = new SwipePathEditorView(this, path, () -> {});
+        swipeEditorParams = new WindowManager.LayoutParams(-1, -1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        swipeEditorParams.gravity = Gravity.TOP | Gravity.LEFT;
+        try {
+            windows.addView(swipeEditor, swipeEditorParams);
+            // The swipe canvas intercepts only game touches. Keep the
+            // floating TEST/SAVE/CANCEL panel ABOVE the editor layer.
+            windows.removeViewImmediate(panel);
+            windows.addView(panel, panelParams);
+            status = "Edit swipe · changes not saved";
+            showSettings();
+            refresh();
+        } catch (RuntimeException e) {
+            if (swipeEditor != null) {
+                try { windows.removeViewImmediate(swipeEditor); }
+                catch (RuntimeException ignored) {}
+            }
+            swipeEditor = null;
+            swipeEditorParams = null;
+            editingSource = null;
+            if (panel != null && panel.getParent() == null) {
+                try { windows.addView(panel, panelParams); }
+                catch (RuntimeException ignored) {}
+            }
+            showSettings();
+            toast("Swipe editor could not open");
+        }
+    }
+
+    private void editAction(String action) {
+        if (swipeEditor == null || editTesting) return;
+        float step = EDIT_STEPS_DP[editorStepIndex];
+        boolean okay = true;
+        switch (action) {
+            case "left": okay = swipeEditor.fineAdjust(-step, 0f, 1f, 0f); break;
+            case "right": okay = swipeEditor.fineAdjust(step, 0f, 1f, 0f); break;
+            case "up": okay = swipeEditor.fineAdjust(0f, -step, 1f, 0f); break;
+            case "down": okay = swipeEditor.fineAdjust(0f, step, 1f, 0f); break;
+            case "rotateLeft": okay = swipeEditor.fineAdjust(0f, 0f, 1f, -.25f); break;
+            case "rotateRight": okay = swipeEditor.fineAdjust(0f, 0f, 1f, .25f); break;
+            case "shorter": okay = swipeEditor.fineAdjust(0f, 0f, .995f, 0f); break;
+            case "longer": okay = swipeEditor.fineAdjust(0f, 0f, 1.005f, 0f); break;
+            case "undo": okay = swipeEditor.undo(); break;
+            case "reset":
+                okay = swipeEditor.reset();
+                editedDurationMs = editingSource.durationMs;
+                break;
+            case "durationPlus":
+                editedDurationMs = Math.min(30000L,
+                        editedDurationMs + DURATION_STEPS_MS[editorDurationStepIndex]);
+                break;
+            case "durationMinus":
+                editedDurationMs = Math.max(25L,
+                        editedDurationMs - DURATION_STEPS_MS[editorDurationStepIndex]);
+                break;
+            case "durationStep":
+                editorDurationStepIndex = (editorDurationStepIndex + 1) %
+                        DURATION_STEPS_MS.length;
+                break;
+        }
+        if (!okay && !"undo".equals(action))
+            toast("Can't move swipe outside screen boundary");
+        refreshEditorLabels();
+    }
+
+    private SwipeStore.Recording editedDraft() {
+        if (swipeEditor == null || editingSource == null) return null;
+        ArrayList<PointF> points = swipeEditor.getPoints();
+        if (points.size() != editingSource.samples.size()) return null;
+        ArrayList<SwipeStore.Sample> samples = new ArrayList<>();
+        long prior = 0L;
+        for (int i = 0; i < points.size(); i++) {
+            PointF p = points.get(i);
+            long originalMs = editingSource.samples.get(i).timeMs;
+            long time = i == 0 ? 0L : Math.round(
+                    originalMs * (double)editedDurationMs /
+                            Math.max(1L, editingSource.durationMs));
+            prior = Math.max(prior, Math.min(editedDurationMs, time));
+            samples.add(new SwipeStore.Sample(p.x, p.y, prior));
+        }
+        return new SwipeStore.Recording(editingSource.width,
+                editingSource.height, editedDurationMs, samples);
+    }
+
+    private void testEditedSwipe() {
+        if (swipeEditor == null || editTesting) return;
+        if (!ReplayAccessibilityService.isAvailable()) {
+            toast("Enable Time Attack Accessibility replay to TEST");
+            return;
+        }
+        int[] screen = SwipeStore.screen(this);
+        if (!SwipeStore.compatibleOrientation(editingSource, screen[0], screen[1])) {
+            toast("Screen orientation changed, TEST cancelled");
+            return;
+        }
+        SwipeStore.Recording draft = editedDraft();
+        if (draft == null) return;
+        SwipeStore.Recording playback = SwipeStore.atSpeed(
+                draft, SwipeStore.speedPercent(this));
+        editTesting = true;
+        int sequence = ++editTestGeneration;
+        status = "TEST unsaved swipe · STOP to abort";
+        setEditorTouchable(false);
+        refresh();
+        handler.postDelayed(() -> {
+            if (!editTesting || sequence != editTestGeneration) return;
+            final boolean[] delivered = {false};
+            handler.postDelayed(() -> {
+                if (editTesting && sequence == editTestGeneration && !delivered[0]) {
+                    delivered[0] = true;
+                    finishEditorTest(false, sequence);
+                }
+            }, playback.durationMs + 8000L);
+            boolean accepted = ReplayAccessibilityService.send(
+                    playback, screen[0], screen[1], success -> {
+                        if (delivered[0]) return;
+                        delivered[0] = true;
+                        finishEditorTest(success, sequence);
+                    });
+            if (!accepted && !delivered[0]) {
+                delivered[0] = true;
+                finishEditorTest(false, sequence);
+            }
+        }, 140L); // Let the touch-through editor flag reach WindowManager.
+    }
+
+    private void setEditorTouchable(boolean touchable) {
+        if (swipeEditor == null || swipeEditorParams == null) return;
+        swipeEditorParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
+                (touchable ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        swipeEditorParams.alpha = touchable ? 1f : 0f;
+        try { windows.updateViewLayout(swipeEditor, swipeEditorParams); }
+        catch (RuntimeException ignored) {}
+    }
+
+    private void finishEditorTest(boolean success, int sequence) {
+        if (!editTesting || sequence != editTestGeneration) return;
+        editTesting = false;
+        editTestGeneration++;
+        status = success ? "TEST complete · SAVE to keep edits"
+                : "TEST stopped or cancelled · edits unsaved";
+        handler.postDelayed(() -> {
+            if (swipeEditor != null) setEditorTouchable(true);
+        }, 180L);
+        refresh();
+    }
+
+    private void finishSwipeEdit(boolean save) {
+        if (swipeEditor == null) return;
+        if (editTesting) {
+            toast("Stop or finish TEST before SAVE / CANCEL");
+            return;
+        }
+        if (save) {
+            SwipeStore.Recording result = editedDraft();
+            if (result == null || !SwipeStore.saveEdited(this, result)) {
+                toast("SAVE failed. Your previous recording is still safe.");
+                return;
+            }
+        }
+        try { windows.removeViewImmediate(swipeEditor); }
+        catch (RuntimeException ignored) {}
+        swipeEditor = null;
+        swipeEditorParams = null;
+        editingSource = null;
+        status = save ? "✓ Edited swipe saved · old copy kept"
+                : "Edit cancelled · original recording unchanged";
+        showSettings();
+        refresh();
+    }
+
     private LinearLayout settingRow() {
         LinearLayout row = row();
         row.setPadding(0, dp(1), 0, dp(1));
