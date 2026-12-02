@@ -206,8 +206,8 @@ public final class ControlOverlayService extends Service {
         LinearLayout delayRow = settingRow();
         settingsPanel.addView(delayRow);
         delayValue = settingLabel(delayRow, "Delay", "−", "+",
-                () -> shiftDelay(-100), () -> shiftDelay(100),
-                () -> shiftDelay(-500), () -> shiftDelay(500));
+                () -> shiftDelay(-10), () -> shiftDelay(10),
+                () -> shiftDelay(-100), () -> shiftDelay(100));
 
         LinearLayout randomRow = settingRow();
         settingsPanel.addView(randomRow);
@@ -532,7 +532,9 @@ public final class ControlOverlayService extends Service {
         int base = SwipeStore.baseDelay(this);
         int amplitude = base * SwipeStore.randomPercent(this) / 100;
         int jitter = amplitude == 0 ? 0 : random.nextInt(2 * amplitude + 1) - amplitude;
-        int delay = Math.max(100, base + jitter);
+        // 0 ms is intentional: dispatch the next gesture as soon as Android
+        // reports the previous gesture completed (no artificial floor).
+        int delay = Math.max(0, base + jitter);
         status = "Next " + (completed + 1) + "/" +
                 (repetitions == SwipeStore.UNLIMITED ? "∞" : repetitions) +
                 " in " + delay + "ms";
@@ -553,10 +555,10 @@ public final class ControlOverlayService extends Service {
         }
         status = "Playing " + (completed + 1) + "/" +
                 (repetitions == SwipeStore.UNLIMITED ? "∞" : repetitions);
-        setPanelTouchable(false);
-        updateNotification();
-        // Let the overlay's NOT_TOUCHABLE update reach WindowManager first.
-        handler.postDelayed(() -> {
+        // Unlike earlier builds, NEVER hide or disable the floating controls
+        // during PLAY. STOP stays visible and responsive, even on ∞ mode.
+        refresh();
+        handler.post(() -> {
             if (!playing || generation != turn) return;
             final boolean[] delivered = {false};
             // Safety recovery if Android never reports a gesture result.
@@ -572,27 +574,21 @@ public final class ControlOverlayService extends Service {
                         delivered[0] = true;
                         finishOne(turn, swipe, success);
                     });
-        }, 130L);
+        });
     }
 
     private void finishOne(int turn, SwipeStore.Recording swipe, boolean success) {
-        if (!playing || generation != turn) {
-            setPanelTouchable(true);
+        if (!playing || generation != turn) return;
+        // Android has already completed the injected gesture, so don't add
+        // an extra 140 ms artificial pause before scheduling the next one.
+        if (!success) {
+            stopRun("Gesture was cancelled or rejected");
             return;
         }
-        // Avoid drawing the overlay under the synthetic up event.
-        handler.postDelayed(() -> {
-            if (!playing || generation != turn) return;
-            setPanelTouchable(true);
-            if (!success) {
-                stopRun("Gesture was cancelled or rejected");
-                return;
-            }
-            if (completed < Integer.MAX_VALUE) completed++;
-            if (repetitions != SwipeStore.UNLIMITED && completed >= repetitions)
-                stopRun("Finished " + completed + " actions");
-            else planNext(turn, swipe);
-        }, 140L);
+        if (completed < Integer.MAX_VALUE) completed++;
+        if (repetitions != SwipeStore.UNLIMITED && completed >= repetitions)
+            stopRun("Finished " + completed + " actions");
+        else planNext(turn, swipe);
     }
 
     private void stopRun(String message) {
