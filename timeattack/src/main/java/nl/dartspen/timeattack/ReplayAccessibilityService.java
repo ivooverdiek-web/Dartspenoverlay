@@ -69,7 +69,7 @@ public final class ReplayAccessibilityService extends AccessibilityService {
                 }
             });
             return true;
-        } catch (RuntimeException | SecurityException e) {
+        } catch (RuntimeException e) {
             callback.captured(null, 0, 0);
             return false;
         }
