@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -54,7 +55,8 @@ public final class ControlOverlayService extends Service {
     private WindowManager.LayoutParams panelParams;
     private CaptureView capture;
     private TextView statusText, settingsText, playButton, settingsToggle;
-    private TextView delayValue, randomValue, repeatValue, speedValue;
+    private TextView delayValue, randomValue, repeatValue, speedValue,
+            autoBoardButton, boardStrengthValue;
     private TextView editorModeValue, editorStepValue, editorDurationValue,
             editorDurationStepValue, editorTestButton, editorSaveButton;
     private TextView editOpenButton, restorePreviousButton;
@@ -70,6 +72,10 @@ public final class ControlOverlayService extends Service {
     private int editTestGeneration;
     private LinearLayout settingsPanel;
     private boolean settingsExpanded;
+    private final BoardVisualTracker visualTracker = new BoardVisualTracker();
+    private BoardVisualTracker.Pose boardPose;
+    private int boardFrameFailures;
+    private long boardWaitingAt;
     private String status = "Ready";
     private boolean playing, recording;
     private int generation, completed, repetitions;
@@ -257,6 +263,35 @@ public final class ControlOverlayService extends Service {
         speedValue = settingLabel(speedRow, "Speed", "−", "+",
                 () -> shiftSpeed(-5), () -> shiftSpeed(5),
                 () -> shiftSpeed(-20), () -> shiftSpeed(20));
+
+        // Tracking is opt-in. Screenshots are analyzed entirely in memory;
+        // never stored or transmitted outside this phone.
+        LinearLayout autoRow = settingRow();
+        settingsPanel.addView(autoRow);
+        autoBoardButton = cell("◎ AUTO BOARD OFF", 0xFF334155);
+        autoBoardButton.setTextSize(10f);
+        autoBoardButton.setContentDescription(
+                "Enable visual correction for a shrinking rotating dartboard");
+        autoRow.addView(autoBoardButton, new LinearLayout.LayoutParams(
+                0, dp(30), 1f));
+        autoBoardButton.setOnClickListener(v -> {
+            boolean next = !SwipeStore.autoBoardEnabled(this);
+            SwipeStore.prefs(this).edit()
+                    .putBoolean(SwipeStore.KEY_AUTO_BOARD, next).apply();
+            if (playing && next) startBoardTracking(generation);
+            if (!next) {
+                boardPose = null;
+                visualTracker.reset();
+            }
+            refresh();
+            toast(next ? "AUTO BOARD: calibrate with board visible"
+                    : "AUTO BOARD OFF: replay unchanged");
+        });
+        LinearLayout correctionRow = settingRow();
+        settingsPanel.addView(correctionRow);
+        boardStrengthValue = settingLabel(correctionRow, "Aim", "−", "+",
+                () -> shiftBoardStrength(-10), () -> shiftBoardStrength(10),
+                () -> shiftBoardStrength(-25), () -> shiftBoardStrength(25));
 
         LinearLayout editLaunchRow = settingRow();
         settingsPanel.addView(editLaunchRow);
@@ -679,6 +714,14 @@ public final class ControlOverlayService extends Service {
         refresh();
     }
 
+    private void shiftBoardStrength(int change) {
+        int now = SwipeStore.boardStrength(this);
+        int next = Math.max(0, Math.min(150, now + change));
+        SwipeStore.prefs(this).edit()
+                .putInt(SwipeStore.KEY_BOARD_STRENGTH, next).apply();
+        refresh();
+    }
+
     private void shiftSpeed(int change) {
         int now = SwipeStore.speedPercent(this);
         int next = Math.max(10, Math.min(100, now + change));
@@ -732,6 +775,16 @@ public final class ControlOverlayService extends Service {
         delayValue.setText(base + "ms");
         randomValue.setText("±" + jitter + "%");
         speedValue.setText(SwipeStore.speedPercent(this) + "%");
+        boolean auto = SwipeStore.autoBoardEnabled(this);
+        autoBoardButton.setText(auto ? "◎ AUTO BOARD ON" : "◎ AUTO BOARD OFF");
+        if (auto && boardPose != null && playing) {
+            settingsText.setText("Board " + Math.round(boardPose.scale * 100f) +
+                    "% " + Math.round(boardPose.rotation) + "°  · " +
+                    SwipeStore.repeatLabel(SwipeStore.repeats(this)));
+        } else if (auto && playing) {
+            settingsText.setText("Looking for dartboard...");
+        }
+        boardStrengthValue.setText(SwipeStore.boardStrength(this) + "%");
         repeatValue.setText(SwipeStore.repeats(this) == SwipeStore.UNLIMITED
                 ? "∞ Unlimited" : SwipeStore.repeats(this) + " ↻");
         statusText.setText(status + (stored == null ? " · REC first" : ""));
@@ -884,6 +937,45 @@ public final class ControlOverlayService extends Service {
         }
     }
 
+    private void startBoardTracking(int turn) {
+        boardPose = null;
+        boardFrameFailures = 0;
+        visualTracker.reset();
+        boardWaitingAt = SystemClock.elapsedRealtime();
+        takeBoardFrame(turn);
+    }
+
+    private void takeBoardFrame(int turn) {
+        if (!playing || generation != turn || !SwipeStore.autoBoardEnabled(this))
+            return;
+        boolean accepted = ReplayAccessibilityService.captureBoard((pixels, width, height) -> {
+            if (!playing || generation != turn || !SwipeStore.autoBoardEnabled(this))
+                return;
+            BoardVisualTracker.Pose updated = (pixels == null) ? null :
+                    visualTracker.update(pixels, width, height);
+            if (updated != null) {
+                boardPose = updated;
+                boardFrameFailures = 0;
+                boardWaitingAt = SystemClock.elapsedRealtime();
+            } else {
+                boardFrameFailures++;
+            }
+            // If screens are unavailable, don't replay blind indefinitely.
+            // Some games use FLAG_SECURE: in that case AUTO BOARD won't work.
+            if (boardFrameFailures > 5 &&
+                    SystemClock.elapsedRealtime() - boardWaitingAt > 3000L) {
+                stopRun("No visible board · automatic replay stopped");
+                return;
+            }
+            refresh();
+            handler.postDelayed(() -> takeBoardFrame(turn), 850L);
+        });
+        if (!accepted) {
+            stopRun("Enable Accessibility screenshot access for AUTO BOARD");
+            toast("Re-enable the Time Attack Accessibility service in Android settings");
+        }
+    }
+
     private void startRun() {
         if (playing || recording || swipeEditor != null) return;
         SwipeStore.Recording swipe = SwipeStore.load(this);
@@ -908,6 +1000,7 @@ public final class ControlOverlayService extends Service {
         completed = 0;
         repetitions = SwipeStore.repeats(this);
         int turn = ++generation;
+        if (SwipeStore.autoBoardEnabled(this)) startBoardTracking(turn);
         planNext(turn, swipe);
     }
 
@@ -937,6 +1030,22 @@ public final class ControlOverlayService extends Service {
             stopRun("Orientation changed: stopped");
             return;
         }
+        // If tracking is selected, never inject on an unknown/hidden board.
+        // On match result screens this also prevents accidental menu taps.
+        BoardVisualTracker.Pose detected = boardPose;
+        if (SwipeStore.autoBoardEnabled(this) &&
+                (detected == null ||
+                SystemClock.elapsedRealtime() - detected.whenMs > 3000L)) {
+            if (SystemClock.elapsedRealtime() - boardWaitingAt > 6000L) {
+                stopRun("Board lost · stopped for safety");
+                toast("Board not detected. Disable AUTO BOARD or recalibrate.");
+            } else {
+                status = "Detecting board...";
+                refresh();
+                handler.postDelayed(() -> executeNext(turn, swipe), 170L);
+            }
+            return;
+        }
         status = "Playing " + (completed + 1) + "/" +
                 (repetitions == SwipeStore.UNLIMITED ? "∞" : repetitions);
         // Unlike earlier builds, NEVER hide or disable the floating controls
@@ -945,7 +1054,12 @@ public final class ControlOverlayService extends Service {
         handler.post(() -> {
             if (!playing || generation != turn) return;
             final boolean[] delivered = {false};
-            final SwipeStore.Recording playback = SwipeStore.atSpeed(swipe,
+            SwipeStore.Recording draft = swipe;
+            if (SwipeStore.autoBoardEnabled(this)) {
+                draft = BoardVisualTracker.compensate(swipe, boardPose,
+                        SwipeStore.boardStrength(this));
+            }
+            final SwipeStore.Recording playback = SwipeStore.atSpeed(draft,
                     SwipeStore.speedPercent(this));
             // Safety recovery if Android never reports a gesture result.
             handler.postDelayed(() -> {
@@ -980,6 +1094,9 @@ public final class ControlOverlayService extends Service {
     private void stopRun(String message) {
         if (editTesting) finishEditorTest(false, editTestGeneration);
         playing = false;
+        boardPose = null;
+        boardFrameFailures = 0;
+        visualTracker.reset();
         generation++;
         status = message;
         setPanelTouchable(true);
