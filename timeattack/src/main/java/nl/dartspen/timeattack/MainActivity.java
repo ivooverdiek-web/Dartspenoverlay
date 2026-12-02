@@ -58,19 +58,19 @@ public final class MainActivity extends Activity {
 
         delayLabel = label("Base delay: 600 ms", 17, 0xFFF8FAFC, true);
         root.addView(delayLabel);
-        TextView delayHelp = label("Wait before each playback, including the first one",
+        TextView delayHelp = label("0–4000 ms in 5 ms steps. 0 ms adds no extra waiting",
                 12, 0xFFCBD5E1, false);
         root.addView(delayHelp);
         delaySlider = new SeekBar(this);
-        delaySlider.setMax((SwipeStore.MAX_DELAY_MS - SwipeStore.MIN_DELAY_MS) / 25);
-        delaySlider.setProgress((SwipeStore.baseDelay(this) - SwipeStore.MIN_DELAY_MS) / 25);
+        delaySlider.setMax((SwipeStore.MAX_DELAY_MS - SwipeStore.MIN_DELAY_MS) / 5);
+        delaySlider.setProgress((SwipeStore.baseDelay(this) - SwipeStore.MIN_DELAY_MS) / 5);
         root.addView(delaySlider);
         delaySlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 if (fromUser) {
                     SwipeStore.prefs(MainActivity.this).edit()
                             .putInt(SwipeStore.KEY_DELAY,
-                                    SwipeStore.MIN_DELAY_MS + progress * 25).apply();
+                                    SwipeStore.MIN_DELAY_MS + progress * 5).apply();
                     updateLabels();
                 }
             }
@@ -173,7 +173,7 @@ public final class MainActivity extends Activity {
         int range = base * variation / 100;
         delayLabel.setText("Base delay: " + base + " ms");
         randomLabel.setText("Random variation: ±" + variation + "%");
-        rangeLabel.setText("Possible delay: " + Math.max(100, base - range) +
+        rangeLabel.setText("Possible delay: " + Math.max(0, base - range) +
                 "–" + (base + range) + " ms per action");
         repeatsLabel.setText("↻  " +
                 SwipeStore.repeatLabel(SwipeStore.REPEAT_COUNTS[repeatsIndex])
