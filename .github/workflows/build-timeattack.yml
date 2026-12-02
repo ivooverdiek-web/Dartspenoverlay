@@ -64,6 +64,12 @@ jobs:
           keytool -list -keystore "$HOME/.android/debug.keystore" \
             -storepass android -alias androiddebugkey >/dev/null
 
+      - name: Verify Auto Board sources are included
+        run: |
+          test -f timeattack/src/main/java/nl/dartspen/timeattack/BoardVisualTracker.java
+          grep -q '1.4-auto-board-beta' timeattack/build.gradle.kts
+          grep -q 'canTakeScreenshot="true"' timeattack/src/main/res/xml/replay_service.xml
+
       - name: Build companion APK only
         run: gradle --no-daemon --stacktrace :timeattack:assembleDebug
 
