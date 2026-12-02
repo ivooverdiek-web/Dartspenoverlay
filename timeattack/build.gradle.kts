@@ -12,8 +12,8 @@ android {
         applicationId = "nl.dartspen.timeattack.mini"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3-swipe-editor"
+        versionCode = 5
+        versionName = "1.4-auto-board-beta"
     }
 
     // Persist the same explicit CI key for all future Mini upgrades.
