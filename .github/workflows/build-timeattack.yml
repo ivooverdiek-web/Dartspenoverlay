@@ -67,7 +67,7 @@ jobs:
       - name: Verify Auto Board sources are included
         run: |
           test -f timeattack/src/main/java/nl/dartspen/timeattack/BoardVisualTracker.java
-          grep -q '1.5-board-diagnostic' timeattack/build.gradle.kts
+          grep -q '1.6-green-rim-tracking' timeattack/build.gradle.kts
           grep -q 'canTakeScreenshot="true"' timeattack/src/main/res/xml/replay_service.xml
 
       - name: Build companion APK only
