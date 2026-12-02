@@ -12,8 +12,8 @@ android {
         applicationId = "nl.dartspen.timeattack.mini"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5-board-diagnostic"
+        versionCode = 7
+        versionName = "1.6-green-rim-tracking"
     }
 
     // Persist the same explicit CI key for all future Mini upgrades.
