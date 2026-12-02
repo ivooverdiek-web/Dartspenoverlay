@@ -4,10 +4,9 @@ import android.os.SystemClock;
 
 /**
  * Lightweight, entirely on-device dartboard tracker.  No screenshots are
- * stored or uploaded.  The bright green outer rim supplies scale/centre;
- * matching the white number-ring shapes across successive frames estimates
- * rotation. The detector waits for the full-size board after the intro zoom
- * rather than calibrating on the tiny initial board.
+ * stored or uploaded. The detector measures the circular edge and the 20
+ * alternating scoring sectors, independent of the board's rim colour.
+ * It waits until the intro zoom finishes before establishing its reference.
  *
  * The detector does NOT claim to know the game's dart flight physics; its
  * translation of the swipe is an optional, user-tunable experimental aid.
@@ -31,7 +30,6 @@ final class BoardVisualTracker {
     }
 
     private static final int ANGLES = 360;
-    private static final int RINGS = 16;
     private static final float[] COS = new float[ANGLES];
     private static final float[] SIN = new float[ANGLES];
     static {
@@ -55,134 +53,184 @@ final class BoardVisualTracker {
 
     Pose latest() { return latest; }
 
-    /** Source pixels are ARGB_8888, left-to-right, top-to-bottom. */
-    /** A vivid-green circular rim identifies this particular Darts Club
-     * board more reliably than the old white-rim test.  In the uploaded
-     * recording the initial board is only ~80px in radius and grows to ~290px
-     * during the intro zoom.  Never use the tiny intro board as reference. */
+    // Optional user-marked circle, useful when a different board theme is
+    // displayed off-centre. Input is normalized relative to the screenshot.
+    private float hintX = .5f, hintY = .425f, hintRadius = 0f;
+    void setHint(float x, float y, float radius) {
+        if (x > .02f && x < .98f && y > .02f && y < .98f &&
+                radius > .05f && radius < .65f) {
+            hintX = x; hintY = y; hintRadius = radius;
+        }
+    }
+
+    private static int pixel(int[] argb, int w, int h, float x, float y) {
+        int xx = Math.round(x), yy = Math.round(y);
+        if (xx < 0 || xx >= w || yy < 0 || yy >= h) return -1;
+        return argb[yy * w + xx];
+    }
+    private static int brightness(int color) {
+        return (((color >> 16) & 255) * 77 +
+                ((color >> 8) & 255) * 150 +
+                (color & 255) * 29) / 256;
+    }
+
+    /** Theme-independent recognition.
+     *
+     * Every supplied Darts Club style has an approximately circular outer
+     * boundary AND alternating scoring sectors. Scan for BOTH, rather than
+     * assuming the frame is green, gold or white. The bright boundary can
+     * have any colour. The 20 sector contrast filters out decorative rings
+     * from the stadium or menus.
+     *
+     * Do not calibrate on the small intro board: initial rim must occupy at
+     * least 36% of screenshot width. Allow smaller radii after calibration.
+     */
     Pose update(int[] argb, int width, int height) {
         if (argb == null || width < 220 || height < 300 ||
                 argb.length < width * height || height < width) return null;
         final boolean first = latest == null;
-        float midX = first ? width * .50f : latest.cx * width;
-        float midY = first ? height * .432f : latest.cy * height;
-        float strongest = 0f, foundConfidence = 0f;
-        float foundX = 0f, foundY = 0f;
-        int foundRadius = 0;
-        // A full-size board must be visible to START calibration. A smaller
-        // board is allowed later as time attack shrinks the board.
-        int lowRadius = Math.max(42, Math.round(width * (first ? .37f : .235f)));
-        int maxRadius = Math.min(Math.round(width * .56f), height / 2);
-        // Slight movement of the board centre is normal while the game zooms.
+        final float midX = first ? hintX * width : latest.cx * width;
+        final float midY = first ? hintY * height : latest.cy * height;
+        int lowRadius = Math.max(42, Math.round(width * (first ? .36f : .22f)));
+        int maxRadius = Math.min(Math.round(width * .54f), height / 2);
+        // CAL defines the initial rim, but the live detector still measures
+        // new radii each frame; nothing is locked to the marked size.
+        if (first && hintRadius > 0f) {
+            int marked = Math.round(hintRadius * width);
+            lowRadius = Math.max(lowRadius, Math.round(marked * .78f));
+            maxRadius = Math.min(maxRadius, Math.round(marked * 1.22f));
+        }
+
+        float bestScore = -1f, cxBest = 0f, cyBest = 0f;
+        float bestConfidence = 0f;
+        int radiusBest = 0;
         for (int dy = -2; dy <= 2; dy++) {
             float cy = midY + dy * height * .008f;
             for (int dx = -2; dx <= 2; dx++) {
                 float cx = midX + dx * width * .009f;
-                for (int rad = lowRadius; rad <= maxRadius; rad += 2) {
-                    int green = 0, valid = 0;
-                    for (int angle = 0; angle < ANGLES; angle += 5) {
-                        int x = Math.round(cx + rad * COS[angle]);
-                        int y = Math.round(cy + rad * SIN[angle]);
-                        if (x < 0 || y < 0 || x >= width || y >= height) continue;
-                        int pixel = argb[y * width + x];
-                        int red = (pixel >> 16) & 255;
-                        int grn = (pixel >> 8) & 255;
-                        int blue = pixel & 255;
-                        // Saturated bright green rim, not the stadium's
-                        // white lamps, gray edge or orange number ring.
-                        if (grn > 140 && grn - red > 24 && grn - blue > 45 &&
-                                grn * 100 > red * 115 &&
-                                grn * 100 > blue * 130) green++;
-                        valid++;
+                for (int radius = lowRadius; radius <= maxRadius; radius += 3) {
+                    int valid = 0, strong = 0;
+                    float edgeSum = 0f;
+                    int[] sector = new int[72];
+                    boolean fullSectorRing = true;
+                    for (int i = 0; i < 72; i++) {
+                        int angle = i * 5;
+                        float xx = cx + radius * COS[angle];
+                        float yy = cy + radius * SIN[angle];
+                        int inside = pixel(argb, width, height,
+                                cx + (radius - 7) * COS[angle],
+                                cy + (radius - 7) * SIN[angle]);
+                        int outside = pixel(argb, width, height,
+                                cx + (radius + 7) * COS[angle],
+                                cy + (radius + 7) * SIN[angle]);
+                        if (inside >= 0 && outside >= 0) {
+                            int dr = Math.abs(((inside >> 16) & 255) -
+                                    ((outside >> 16) & 255));
+                            int dg = Math.abs(((inside >> 8) & 255) -
+                                    ((outside >> 8) & 255));
+                            int db = Math.abs((inside & 255) - (outside & 255));
+                            float edge = (dr + dg + db) / 3f;
+                            edgeSum += edge;
+                            if (edge > 35f) strong++;
+                            valid++;
+                        }
+                        int sectorPixel = pixel(argb, width, height,
+                                cx + radius * .70f * COS[angle],
+                                cy + radius * .70f * SIN[angle]);
+                        if (sectorPixel < 0) fullSectorRing = false;
+                        sector[i] = brightness(sectorPixel < 0 ? 0 : sectorPixel);
                     }
-                    // Require points across most of the circumference.
-                    if (valid < 49) continue;
-                    float fraction = green / (float) valid;
-                    if (fraction < .55f) continue;
-                    // The luminous band is thick; favor its OUTER radius.
-                    float score = fraction + .025f * rad / maxRadius;
-                    if (score > strongest) {
-                        strongest = score;
-                        foundConfidence = fraction;
-                        foundRadius = rad;
-                        foundX = cx; foundY = cy;
+                    if (valid < 49 || !fullSectorRing) continue;
+                    float edgeMean = edgeSum / valid;
+                    float edgeCoverage = strong / (float) valid;
+                    if (edgeMean < 30f || edgeCoverage < .55f) continue;
+                    float alternating = 0f;
+                    for (int i = 0; i < sector.length; i++) {
+                        // 20 sections, 18 degrees each. Four sample steps
+                        // (20 degrees) compares opposing neighbouring sectors.
+                        alternating += Math.abs(sector[i] -
+                                sector[(i + 4) % sector.length]);
+                    }
+                    alternating /= sector.length;
+                    if (alternating < 50f) continue;
+                    float score = edgeMean + .22f * alternating +
+                            12f * edgeCoverage;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        radiusBest = radius;
+                        cxBest = cx; cyBest = cy;
+                        bestConfidence = Math.min(1f, .55f * edgeCoverage +
+                                .45f * Math.min(1f, alternating / 155f));
                     }
                 }
             }
         }
-        if (foundRadius == 0) return null;
-
-        // Sample WHITE NUMBER shapes in the orange ring, rather than the
-        // mostly repeating sector colors.  Angles are polar, 0 at right.
-        // Match consecutive angular signatures to follow true rotation.
-        int[] digits = new int[ANGLES];
-        int total = 0;
-        for (int a = 0; a < ANGLES; a++) {
-            int whiteCount = 0;
-            for (int ring = 0; ring < RINGS; ring++) {
-                float radius = foundRadius *
-                        (.76f + ring * (.12f / (RINGS - 1)));
-                int x = Math.max(0, Math.min(width - 1,
-                        Math.round(foundX + radius * COS[a])));
-                int y = Math.max(0, Math.min(height - 1,
-                        Math.round(foundY + radius * SIN[a])));
-                int pixel = argb[y * width + x];
-                int red = (pixel >> 16) & 255;
-                int green = (pixel >> 8) & 255;
-                int blue = pixel & 255;
-                int min = Math.min(red, Math.min(green, blue));
-                int max = Math.max(red, Math.max(green, blue));
-                if (min > 125 && max - min < 80) whiteCount++;
-            }
-            digits[a] = whiteCount;
-            total += whiteCount;
+        if (radiusBest == 0) return null;
+        if (!first && (radiusBest < latest.scale * referenceRadius * .78f ||
+                radiusBest > latest.scale * referenceRadius * 1.20f)) {
+            // Avoid mistaking a scoring popup for a sudden size jump. Intro
+            // zoom-in is the only expected exception and is rebased below.
+            if (!(radiusBest > referenceRadius &&
+                    radiusBest < referenceRadius * 1.24f))
+                return null;
         }
-        // No visible white numbers means no trustworthy angle estimate.
-        // Still accept scale, but preserve last known angle.
+
+        // Two brightness signatures: alternating scoring sections and the
+        // outer numbers, which remain comparable across subsequent frames.
+        int[] descriptor = new int[ANGLES * 2];
+        for (int a = 0; a < ANGLES; a++) {
+            for (int ring = 0; ring < 2; ring++) {
+                float rr = radiusBest * (ring == 0 ? .70f : .84f);
+                int p = pixel(argb, width, height,
+                        cxBest + rr * COS[a], cyBest + rr * SIN[a]);
+                descriptor[a * 2 + ring] = brightness(p < 0 ? 0 : p);
+            }
+        }
+
         if (first) {
-            referenceRadius = foundRadius;
-            referenceCx = foundX / width;
-            referenceCy = foundY / height;
+            referenceRadius = radiusBest;
+            referenceCx = cxBest / width;
+            referenceCy = cyBest / height;
             previousRotation = 0f;
-        } else if (foundRadius > referenceRadius * 1.07f) {
-            // If PLAY was pressed during the final zoom, rebase once the
-            // board has grown larger. Never stay stuck at the old 120% clamp.
-            referenceRadius = foundRadius;
-            referenceCx = foundX / width;
-            referenceCy = foundY / height;
+        } else if (radiusBest > referenceRadius * 1.08f) {
+            // If PLAY was pressed as the board was still expanding,
+            // recalibrate to its largest observed size.
+            referenceRadius = radiusBest;
+            referenceCx = cxBest / width;
+            referenceCy = cyBest / height;
             previousRotation = 0f;
             previousDescriptor = null;
-        } else if (previousDescriptor != null && total >= 12) {
-            long smallestCost = Long.MAX_VALUE;
+        } else if (previousDescriptor != null) {
             int bestShift = 0;
+            long minCost = Long.MAX_VALUE;
             int maxShift = Math.min(12, Math.max(4,
-                    (int)((SystemClock.elapsedRealtime() - latest.whenMs) /
-                            160L) + 2));
+                    (int)((SystemClock.elapsedRealtime() -
+                            latest.whenMs) / 160L) + 2));
             for (int shift = -maxShift; shift <= maxShift; shift++) {
                 long cost = 0L;
+                // Ignore lower board area where the floating STOP controller
+                // covers some sectors. Also cap differences from darts/popups.
                 for (int angle = 0; angle < ANGLES; angle++) {
-                    int shifted = (angle - shift + ANGLES) % ANGLES;
-                    int delta = previousDescriptor[angle] - digits[shifted];
-                    cost += delta * delta;
+                    if (SIN[angle] > .50f) continue;
+                    int other = (angle - shift + ANGLES) % ANGLES;
+                    for (int ring = 0; ring < 2; ring++) {
+                        int delta = Math.abs(
+                                previousDescriptor[angle * 2 + ring] -
+                                descriptor[other * 2 + ring]);
+                        cost += Math.min(75, delta);
+                    }
                 }
-                if (cost < smallestCost) {
-                    smallestCost = cost;
-                    bestShift = shift;
-                }
+                if (cost < minCost) { minCost = cost; bestShift = shift; }
             }
-            // In the user's recording, the number ring advances about
-            // two degrees per second, much more than the old detector
-            // reported. The matching shift has the opposite sign.
-            previousRotation -= bestShift;
             previousRotation = Math.max(-180f,
-                    Math.min(180f, previousRotation));
+                    Math.min(180f, previousRotation - bestShift));
         }
-        if (total >= 12) previousDescriptor = digits;
-        float scale = Math.max(.30f, Math.min(1.15f,
-                foundRadius / Math.max(1f, referenceRadius)));
-        latest = new Pose(foundX / width, foundY / height,
+        previousDescriptor = descriptor;
+        float scale = Math.max(.3f, Math.min(1.15f,
+                radiusBest / Math.max(1f, referenceRadius)));
+        latest = new Pose(cxBest / width, cyBest / height,
                 referenceCx, referenceCy, scale, previousRotation,
-                foundConfidence);
+                bestConfidence);
         return latest;
     }
 
