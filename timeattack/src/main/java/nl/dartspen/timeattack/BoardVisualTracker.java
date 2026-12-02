@@ -56,109 +56,133 @@ final class BoardVisualTracker {
     Pose latest() { return latest; }
 
     /** Source pixels are ARGB_8888, left-to-right, top-to-bottom. */
+    /** A vivid-green circular rim identifies this particular Darts Club
+     * board more reliably than the old white-rim test.  In the uploaded
+     * recording the initial board is only ~80px in radius and grows to ~290px
+     * during the intro zoom.  Never use the tiny intro board as reference. */
     Pose update(int[] argb, int width, int height) {
         if (argb == null || width < 220 || height < 300 ||
                 argb.length < width * height || height < width) return null;
-        float midX = latest == null ? .5f * width : latest.cx * width;
-        float midY = latest == null ? .432f * height : latest.cy * height;
-        float bestConfidence = 0f;
+        final boolean first = latest == null;
+        float midX = first ? width * .50f : latest.cx * width;
+        float midY = first ? height * .432f : latest.cy * height;
+        float strongest = 0f, foundConfidence = 0f;
         float foundX = 0f, foundY = 0f;
         int foundRadius = 0;
-
-        int lowRadius = Math.max(50, Math.round(width * .24f));
-        int maxRadius = Math.min(Math.round(width * .50f), Math.min(width, height) / 2);
-        // Fit the near-white outer rim to 3x3 candidate centres, allowing
-        // small camera movements instead of assuming a fixed board origin.
-        for (int cyStep = -1; cyStep <= 1; cyStep++) {
-            float cy = midY + cyStep * .007f * height;
-            for (int cxStep = -1; cxStep <= 1; cxStep++) {
-                float cx = midX + cxStep * .008f * width;
-                for (int radius = lowRadius; radius <= maxRadius; radius += 1) {
-                    int white = 0;
-                    int valid = 0;
-                    for (int angle = 0; angle < ANGLES; angle += 2) {
-                        int x = Math.round(cx + radius * COS[angle]);
-                        int y = Math.round(cy + radius * SIN[angle]);
+        // A full-size board must be visible to START calibration. A smaller
+        // board is allowed later as time attack shrinks the board.
+        int lowRadius = Math.max(42, Math.round(width * (first ? .37f : .235f)));
+        int maxRadius = Math.min(Math.round(width * .56f), height / 2);
+        // Slight movement of the board centre is normal while the game zooms.
+        for (int dy = -2; dy <= 2; dy++) {
+            float cy = midY + dy * height * .008f;
+            for (int dx = -2; dx <= 2; dx++) {
+                float cx = midX + dx * width * .009f;
+                for (int rad = lowRadius; rad <= maxRadius; rad += 2) {
+                    int green = 0, valid = 0;
+                    for (int angle = 0; angle < ANGLES; angle += 5) {
+                        int x = Math.round(cx + rad * COS[angle]);
+                        int y = Math.round(cy + rad * SIN[angle]);
                         if (x < 0 || y < 0 || x >= width || y >= height) continue;
-                        int color = argb[y * width + x];
-                        int red = (color >> 16) & 255, green = (color >> 8) & 255,
-                                blue = color & 255;
-                        int min = Math.min(red, Math.min(green, blue));
-                        int max = Math.max(red, Math.max(green, blue));
-                        if (min > 160 && max - min < 45) white++;
+                        int pixel = argb[y * width + x];
+                        int red = (pixel >> 16) & 255;
+                        int grn = (pixel >> 8) & 255;
+                        int blue = pixel & 255;
+                        // Saturated bright green rim, not the stadium's
+                        // white lamps, gray edge or orange number ring.
+                        if (grn > 140 && grn - red > 24 && grn - blue > 45 &&
+                                grn * 100 > red * 115 &&
+                                grn * 100 > blue * 130) green++;
                         valid++;
                     }
-                    if (valid < 120) continue;
-                    float confidence = white / (float)valid;
-                    if (confidence > bestConfidence) {
-                        bestConfidence = confidence;
-                        foundX = cx; foundY = cy; foundRadius = radius;
+                    // Require points across most of the circumference.
+                    if (valid < 49) continue;
+                    float fraction = green / (float) valid;
+                    if (fraction < .55f) continue;
+                    // The luminous band is thick; favor its OUTER radius.
+                    float score = fraction + .025f * rad / maxRadius;
+                    if (score > strongest) {
+                        strongest = score;
+                        foundConfidence = fraction;
+                        foundRadius = rad;
+                        foundX = cx; foundY = cy;
                     }
                 }
             }
         }
+        if (foundRadius == 0) return null;
 
-        // A scoreboard, loading screen or winner screen does not reliably
-        // have a circular white rim. Never calibrate from that kind of frame.
-        float threshold = latest == null ? .17f : .103f;
-        if (foundRadius == 0 || bestConfidence < threshold) return null;
-
-        int[] descriptor = new int[RINGS * ANGLES * 3];
-        int idx = 0;
-        for (int ring = 0; ring < RINGS; ring++) {
-            float radius = foundRadius * (.42f + ring * (.52f / (RINGS - 1)));
-            for (int angle = 0; angle < ANGLES; angle++) {
+        // Sample WHITE NUMBER shapes in the orange ring, rather than the
+        // mostly repeating sector colors.  Angles are polar, 0 at right.
+        // Match consecutive angular signatures to follow true rotation.
+        int[] digits = new int[ANGLES];
+        int total = 0;
+        for (int a = 0; a < ANGLES; a++) {
+            int whiteCount = 0;
+            for (int ring = 0; ring < RINGS; ring++) {
+                float radius = foundRadius *
+                        (.76f + ring * (.12f / (RINGS - 1)));
                 int x = Math.max(0, Math.min(width - 1,
-                        Math.round(foundX + radius * COS[angle])));
+                        Math.round(foundX + radius * COS[a])));
                 int y = Math.max(0, Math.min(height - 1,
-                        Math.round(foundY + radius * SIN[angle])));
-                int color = argb[y * width + x];
-                descriptor[idx++] = (color >> 16) & 255;
-                descriptor[idx++] = (color >> 8) & 255;
-                descriptor[idx++] = color & 255;
+                        Math.round(foundY + radius * SIN[a])));
+                int pixel = argb[y * width + x];
+                int red = (pixel >> 16) & 255;
+                int green = (pixel >> 8) & 255;
+                int blue = pixel & 255;
+                int min = Math.min(red, Math.min(green, blue));
+                int max = Math.max(red, Math.max(green, blue));
+                if (min > 125 && max - min < 80) whiteCount++;
             }
+            digits[a] = whiteCount;
+            total += whiteCount;
         }
-
-        if (latest == null) {
+        // No visible white numbers means no trustworthy angle estimate.
+        // Still accept scale, but preserve last known angle.
+        if (first) {
             referenceRadius = foundRadius;
             referenceCx = foundX / width;
             referenceCy = foundY / height;
             previousRotation = 0f;
-        } else if (previousDescriptor != null) {
-            long bestCost = Long.MAX_VALUE;
+        } else if (foundRadius > referenceRadius * 1.07f) {
+            // If PLAY was pressed during the final zoom, rebase once the
+            // board has grown larger. Never stay stuck at the old 120% clamp.
+            referenceRadius = foundRadius;
+            referenceCx = foundX / width;
+            referenceCy = foundY / height;
+            previousRotation = 0f;
+            previousDescriptor = null;
+        } else if (previousDescriptor != null && total >= 12) {
+            long smallestCost = Long.MAX_VALUE;
             int bestShift = 0;
-            // Each frame arrives about 850 ms apart; the board in the user
-            // video turns ~2 degrees/sec. Restrict changes to 7 degrees,
-            // preventing a 36-degree sector ambiguity from jumping the aim.
-            for (int shift = -7; shift <= 7; shift++) {
+            int maxShift = Math.min(12, Math.max(4,
+                    (int)((SystemClock.elapsedRealtime() - latest.whenMs) /
+                            160L) + 2));
+            for (int shift = -maxShift; shift <= maxShift; shift++) {
                 long cost = 0L;
-                for (int ring = 0; ring < RINGS; ring++) {
-                    int rBase = ring * ANGLES * 3;
-                    for (int angle = 0; angle < ANGLES; angle++) {
-                        int shifted = (angle - shift + ANGLES) % ANGLES;
-                        int a = rBase + angle * 3;
-                        int b = rBase + shifted * 3;
-                        cost += Math.abs(previousDescriptor[a] - descriptor[b]);
-                        cost += Math.abs(previousDescriptor[a+1] - descriptor[b+1]);
-                        cost += Math.abs(previousDescriptor[a+2] - descriptor[b+2]);
-                    }
+                for (int angle = 0; angle < ANGLES; angle++) {
+                    int shifted = (angle - shift + ANGLES) % ANGLES;
+                    int delta = previousDescriptor[angle] - digits[shifted];
+                    cost += delta * delta;
                 }
-                if (cost < bestCost) {
-                    bestCost = cost;
+                if (cost < smallestCost) {
+                    smallestCost = cost;
                     bestShift = shift;
                 }
             }
-            // Descriptor shift aligns the new ring back to the old one.
-            // Therefore the underlying wheel rotated the opposite way.
+            // In the user's recording, the number ring advances about
+            // two degrees per second, much more than the old detector
+            // reported. The matching shift has the opposite sign.
             previousRotation -= bestShift;
             previousRotation = Math.max(-180f,
                     Math.min(180f, previousRotation));
         }
-        previousDescriptor = descriptor;
-        float scale = Math.max(.38f, Math.min(1.20f,
+        if (total >= 12) previousDescriptor = digits;
+        float scale = Math.max(.30f, Math.min(1.15f,
                 foundRadius / Math.max(1f, referenceRadius)));
         latest = new Pose(foundX / width, foundY / height,
-                referenceCx, referenceCy, scale, previousRotation, bestConfidence);
+                referenceCx, referenceCy, scale, previousRotation,
+                foundConfidence);
         return latest;
     }
 
