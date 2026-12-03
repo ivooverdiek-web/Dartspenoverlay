@@ -810,7 +810,7 @@ public final class ControlOverlayService extends Service {
         speedValue.setText(SwipeStore.speedPercent(this) + "%");
         boolean auto = SwipeStore.autoBoardEnabled(this);
         autoBoardButton.setText(auto ? "◎ AUTO BOARD ON" : "◎ AUTO BOARD OFF");
-        if (auto && boardPose != null && playing) {
+        if (auto && boardPose != null && playing && boardFrameFailures == 0) {
             settingsText.setText("Board " + Math.round(boardPose.scale * 100f) +
                     "% " + Math.round(boardPose.rotation) + "°  · " +
                     SwipeStore.repeatLabel(SwipeStore.repeats(this)));
@@ -1049,7 +1049,7 @@ public final class ControlOverlayService extends Service {
                 detector.setHint(boardHintX, boardHintY, boardHintRadius);
             BoardVisualTracker.Pose test = detector.update(pixels, width, height);
             if (test == null) {
-                boardCaptureIssue = "Image received · no circular dartboard sectors";
+                boardCaptureIssue = "Searching for board";
                 toast("BOARD TEST: board not found. Try CALIBRATE BOARD.");
             } else {
                 boardCaptureIssue = "Board detected";
@@ -1086,7 +1086,7 @@ public final class ControlOverlayService extends Service {
             } else {
                 boardFrameFailures++;
                 boardCaptureIssue = error != null ? error :
-                        "Image received · no circular dartboard sectors";
+                        "Searching for board";
                 // Android explicitly denied screenshot access: show why, do
                 // not keep retrying and never replay onto an unknown screen.
                 if (error != null && (error.contains("(2)") ||
@@ -1096,8 +1096,8 @@ public final class ControlOverlayService extends Service {
                     return;
                 }
             }
-            if (boardFrameFailures > 5 &&
-                    SystemClock.elapsedRealtime() - boardWaitingAt > 3000L) {
+            if (boardFrameFailures > 7 &&
+                    SystemClock.elapsedRealtime() - boardWaitingAt > 9000L) {
                 toast("AUTO BOARD: " + boardCaptureIssue);
                 stopRun("Auto Board: " + boardCaptureIssue);
                 return;
@@ -1169,9 +1169,9 @@ public final class ControlOverlayService extends Service {
         // On match result screens this also prevents accidental menu taps.
         BoardVisualTracker.Pose detected = boardPose;
         if (SwipeStore.autoBoardEnabled(this) &&
-                (detected == null ||
+                (detected == null || boardFrameFailures > 0 ||
                 SystemClock.elapsedRealtime() - detected.whenMs > 3000L)) {
-            if (SystemClock.elapsedRealtime() - boardWaitingAt > 6000L) {
+            if (SystemClock.elapsedRealtime() - boardWaitingAt > 9000L) {
                 toast("AUTO BOARD: " + boardCaptureIssue);
                 stopRun("Auto Board: " + boardCaptureIssue);
             } else {
