@@ -1,5 +1,6 @@
 package nl.dartspen.timeattack;
 
+import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -54,6 +55,7 @@ public final class ControlOverlayService extends Service {
     private LinearLayout panel;
     private WindowManager.LayoutParams panelParams;
     private CaptureView capture;
+    private AlertDialog recordingConfirmation;
     private BoardCalibrationView boardCalibration;
     private WindowManager.LayoutParams boardCalibrationParams;
     private float boardHintX = .5f, boardHintY = .425f, boardHintRadius = 0f;
@@ -837,7 +839,7 @@ public final class ControlOverlayService extends Service {
     }
 
     private void startCapture() {
-        if (recording || panel == null || boardCalibration != null) return;
+        if (recording || recordingConfirmation != null || panel == null || boardCalibration != null) return;
         if (swipeEditor != null) {
             toast("Use SAVE or CANCEL before recording another swipe");
             return;
@@ -874,11 +876,43 @@ public final class ControlOverlayService extends Service {
             capture = null;
         }
         setPanelTouchable(true);
-        if (captured != null && SwipeStore.save(this, captured)) {
-            status = "Saved " + captured.durationMs + " ms gesture";
-            toast("Gesture recorded; press PLAY");
-        } else status = "No valid recording; try REC again";
+        if (captured == null) {
+            status = "No valid recording; old swipe unchanged";
+            refresh();
+            return;
+        }
+        status = "Recording not saved";
         refresh();
+        try {
+            AlertDialog dialog = new AlertDialog.Builder(this,
+                    android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle(SwipeStore.load(this) == null ?
+                            "Save recording?" : "Replace saved recording?")
+                    .setMessage("Nothing has been replaced yet. Save this new recording? The previous recording will be backed up.")
+                    .setPositiveButton("SAVE", (d, which) -> {
+                        status = SwipeStore.save(this, captured) ?
+                                "Saved; previous recording backed up" :
+                                "Save failed; old recording unchanged";
+                        refresh();
+                    })
+                    .setNegativeButton("CANCEL", (d, which) -> {
+                        status = "Cancelled; old recording unchanged";
+                        refresh();
+                    }).create();
+            dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+            dialog.setCanceledOnTouchOutside(false);
+            dialog.setOnCancelListener(d -> {
+                status = "Cancelled; old recording unchanged";
+                refresh();
+            });
+            dialog.setOnDismissListener(d -> recordingConfirmation = null);
+            recordingConfirmation = dialog;
+            dialog.show();
+        } catch (RuntimeException error) {
+            recordingConfirmation = null;
+            status = "Confirmation unavailable; old recording unchanged";
+            refresh();
+        }
     }
 
     private final class CaptureView extends View {
@@ -1257,6 +1291,7 @@ public final class ControlOverlayService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (recordingConfirmation != null) recordingConfirmation.dismiss();
         playing = false;
         recording = false;
         generation++;

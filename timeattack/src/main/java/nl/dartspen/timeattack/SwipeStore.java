@@ -139,8 +139,11 @@ final class SwipeStore {
             }
             json.put("points", data);
             // commit() guarantees the recording exists before showing "Saved".
-            return prefs(context).edit()
-                    .putString(KEY_RECORDING, json.toString()).commit();
+            SharedPreferences options = prefs(context);
+            String old = options.getString(KEY_RECORDING, null);
+            SharedPreferences.Editor edit = options.edit();
+            if (old != null) edit.putString(KEY_PREVIOUS, old);
+            return edit.putString(KEY_RECORDING, json.toString()).commit();
         } catch (Exception ignored) {
             return false;
         }
