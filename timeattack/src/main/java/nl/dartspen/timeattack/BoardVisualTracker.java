@@ -285,39 +285,24 @@ final class BoardVisualTracker {
     }
 
     /**
-     * Move the swipe's endpoint as the visual target moves with the board,
-     * but keep the initial finger-down stable. Intermediate points interpolate
-     * the translation to alter swipe direction progressively.
-     *
-     * The saved original is untouched and the optional correction can be
-     * disabled instantly from the floating gear controls.
+     * Preserve the original stroke heading and shape. A touch endpoint is
+     * not the dart landing position, so rotating it around the board centre
+     * is invalid. Apply only a conservative size correction for practice.
      */
     static SwipeStore.Recording compensate(SwipeStore.Recording saved,
                                            Pose pose, int strengthPercent) {
         if (saved == null || pose == null || strengthPercent <= 0 ||
-                saved.samples.size() < 2) return saved;
-        SwipeStore.Sample endpoint = saved.samples.get(saved.samples.size() - 1);
-        float dx = endpoint.x - pose.referenceCx;
-        float dy = endpoint.y - pose.referenceCy;
-        double rotation = Math.toRadians(pose.rotation);
-        float transformedX = pose.cx + pose.scale *
-                ((float)Math.cos(rotation) * dx - (float)Math.sin(rotation) * dy);
-        float transformedY = pose.cy + pose.scale *
-                ((float)Math.sin(rotation) * dx + (float)Math.cos(rotation) * dy);
-        float shiftX = (transformedX - endpoint.x) * strengthPercent / 100f;
-        float shiftY = (transformedY - endpoint.y) * strengthPercent / 100f;
-        float firstTime = saved.samples.get(0).timeMs;
-        float span = Math.max(1f,
-                saved.samples.get(saved.samples.size() - 1).timeMs - firstTime);
+                saved.samples.size() < 2 || !Float.isFinite(pose.scale))
+            return saved;
+        SwipeStore.Sample origin = saved.samples.get(0);
+        float gain = Math.min(150, strengthPercent) / 100f;
+        float factor = 1f + .20f * gain * (pose.scale - 1f);
+        factor = Math.max(.85f, Math.min(1.05f, factor));
+        if (Math.abs(factor - 1f) < .005f) return saved;
         java.util.ArrayList<SwipeStore.Sample> adjusted = new java.util.ArrayList<>();
-        for (int i = 0; i < saved.samples.size(); i++) {
-            SwipeStore.Sample pt = saved.samples.get(i);
-            float progress = Math.max(0f, Math.min(1f, (pt.timeMs - firstTime) / span));
-            // If all timestamps are equal (a very short tap), keep a full
-            // consistent translation rather than creating a spurious swipe.
-            if (span <= 1f) progress = 1f;
-            float x = pt.x + shiftX * progress;
-            float y = pt.y + shiftY * progress;
+        for (SwipeStore.Sample pt : saved.samples) {
+            float x = origin.x + factor * (pt.x - origin.x);
+            float y = origin.y + factor * (pt.y - origin.y);
             if (x < 0f || x > 1f || y < 0f || y > 1f) return saved;
             adjusted.add(new SwipeStore.Sample(x, y, pt.timeMs));
         }
