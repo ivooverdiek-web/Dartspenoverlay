@@ -27,6 +27,7 @@ final class SwipeStore {
     static final String KEY_AUTO_BOARD = "adaptive_board_enabled";
     static final String KEY_BOARD_STRENGTH = "adaptive_board_strength";
     static final String KEY_DELAY = "delay_ms";
+    static final String KEY_DART_TIMING = "dart_visible_timing";
     static final String KEY_RANDOM = "random_percent";
     static final String KEY_REPEAT = "repeat_count";
 
@@ -84,6 +85,10 @@ final class SwipeStore {
             samples.add(new Sample(sample.x, sample.y, previous));
         }
         return new Recording(original.width, original.height, scaledDuration, samples);
+    }
+
+    static boolean dartTiming(Context context) {
+        return prefs(context).getBoolean(KEY_DART_TIMING, false);
     }
 
     static int baseDelay(Context context) {

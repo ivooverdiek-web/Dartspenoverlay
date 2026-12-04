@@ -12,8 +12,8 @@ android {
         applicationId = "nl.dartspen.timeattack.mini"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.9-direction-safe"
+        versionCode = 11
+        versionName = "2.0-dart-visible-beta"
     }
 
     // Persist the same explicit CI key for all future Mini upgrades.
