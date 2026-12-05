@@ -63,7 +63,7 @@ final class SwipeStore {
     }
 
     static int boardStrength(Context context) {
-        return Math.max(0, Math.min(150, prefs(context).getInt(KEY_BOARD_STRENGTH, 100)));
+        return Math.max(0, Math.min(AimCorrection.MAX_STRENGTH, prefs(context).getInt(KEY_BOARD_STRENGTH, 100)));
     }
 
     static int speedPercent(Context context) {

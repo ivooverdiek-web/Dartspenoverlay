@@ -295,22 +295,18 @@ final class BoardVisualTracker {
                 saved.samples.size() < 2 || !Float.isFinite(pose.scale))
             return saved;
         SwipeStore.Sample origin = saved.samples.get(0);
-        float gain = Math.min(150, strengthPercent) / 100f;
-        float factor = 1f + .20f * gain * (pose.scale - 1f);
-        factor = Math.max(.85f, Math.min(1.05f, factor));
-        // Uniform geometry AND time scaling preserve physical stroke
-        // velocity. Respect Android's minimum replay duration.
+        float factor = AimCorrection.factor(pose.scale,strengthPercent);
+        // Match time to geometry when possible. At the replay duration
+        // floor, retain the spatial correction; velocity will differ.
         if (saved.durationMs <= 0L) return saved;
-        long duration = Math.max(25L, Math.min(30000L,
-                Math.round(saved.durationMs * (double)factor)));
-        factor = duration / (float)saved.durationMs;
+        long duration = AimCorrection.duration(saved.durationMs,factor);
         if (Math.abs(factor - 1f) < .005f) return saved;
         java.util.ArrayList<SwipeStore.Sample> adjusted = new java.util.ArrayList<>();
         for (SwipeStore.Sample pt : saved.samples) {
             float x = origin.x + factor * (pt.x - origin.x);
             float y = origin.y + factor * (pt.y - origin.y);
             if (x < 0f || x > 1f || y < 0f || y > 1f) return saved;
-            long t = Math.min(duration, Math.round(pt.timeMs * (double)factor));
+            long t = AimCorrection.sampleTime(pt.timeMs,saved.durationMs,duration);
             adjusted.add(new SwipeStore.Sample(x, y, t));
         }
         return new SwipeStore.Recording(saved.width, saved.height,

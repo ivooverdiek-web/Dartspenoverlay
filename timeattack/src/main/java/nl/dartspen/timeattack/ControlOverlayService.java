@@ -790,7 +790,7 @@ public final class ControlOverlayService extends Service {
 
     private void shiftBoardStrength(int change) {
         int now = SwipeStore.boardStrength(this);
-        int next = Math.max(0, Math.min(150, now + change));
+        int next = Math.max(0, Math.min(AimCorrection.MAX_STRENGTH, now + change));
         SwipeStore.prefs(this).edit()
                 .putInt(SwipeStore.KEY_BOARD_STRENGTH, next).apply();
         refresh();
