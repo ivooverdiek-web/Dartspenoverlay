@@ -64,11 +64,17 @@ jobs:
           keytool -list -keystore "$HOME/.android/debug.keystore" \
             -storepass android -alias androiddebugkey >/dev/null
 
-      - name: Verify Mini 2.6 asymmetric outline
+      - name: Verify Mini 2.7 temporal readiness
         run: |
           test -f timeattack/src/main/java/nl/dartspen/timeattack/BoardVisualTracker.java
-          grep -q '2.6-asymmetric-outline' timeattack/build.gradle.kts
+          grep -q '2.7-temporal-readiness' timeattack/build.gradle.kts
           grep -q 'canTakeScreenshot="true"' timeattack/src/main/res/xml/replay_service.xml
+
+      - name: Test temporal readiness
+        run: |
+          mkdir -p /tmp/mini-readiness-test
+          javac -d /tmp/mini-readiness-test timeattack/src/main/java/nl/dartspen/timeattack/{DartPresenceDetector,ReadinessEvidence}.java timeattack/tests/ReadinessEvidenceTest.java
+          java -cp /tmp/mini-readiness-test nl.dartspen.timeattack.ReadinessEvidenceTest
 
       - name: Build companion APK only
         run: gradle --no-daemon --stacktrace :timeattack:assembleDebug

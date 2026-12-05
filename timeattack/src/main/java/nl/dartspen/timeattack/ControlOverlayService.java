@@ -92,6 +92,8 @@ public final class ControlOverlayService extends Service {
     private long captureLastSeenAt, visibleSince, lastTimingUiAt;
     private int absentFrames;
     private boolean recoveryUsed;
+    private final ReadinessEvidence readinessEvidence = new ReadinessEvidence();
+    private int lastShapeLevel;
     private long lastCaptureAt, lastLiveFrameAt, captureInterval, readyWait, throwStartedAt, throwElapsed, requestedDuration, throwInterval;
     private TextView diagnosticText;
 
@@ -1226,6 +1228,8 @@ public final class ControlOverlayService extends Service {
         visibleSince=lastTimingUiAt=0L;
         absentFrames=0;
         recoveryUsed=false;
+        readinessEvidence.reset();
+        lastShapeLevel=DartPresenceDetector.NONE;
         if (dartTimingRun) {
             visualTracker.reset();
             boardPose = null;
@@ -1304,8 +1308,10 @@ public final class ControlOverlayService extends Service {
                     boardCaptureIssue="Searching for board";
                 }
             }
-            boolean visible=DartPresenceDetector.visible(pixels,w,h);
-            if (!visible) {
+            lastShapeLevel=DartPresenceDetector.classify(pixels,w,h);
+            boolean visible=readinessEvidence.observe(lastShapeLevel,frameAt,liveTimingRun);
+            boolean possible=liveTimingRun && lastShapeLevel==DartPresenceDetector.POSSIBLE;
+            if (!visible && !possible) {
                 visibleSince=0L;
                 absentFrames++;
                 // Require a genuine departure in live mode, rather than
@@ -1317,7 +1323,8 @@ public final class ControlOverlayService extends Service {
                 }
             } else {
                 absentFrames=0;
-                if(visibleSince==0L) visibleSince=frameAt;
+                if(!visible) visibleSince=0L;
+                else if(visibleSince==0L) visibleSince=frameAt;
             }
             boolean freshBoard=boardPose!=null && boardFrameFailures==0 &&
                     SystemClock.elapsedRealtime()-boardPose.whenMs<=3000L;
@@ -1343,10 +1350,14 @@ public final class ControlOverlayService extends Service {
         }
         if (dartAwaiting && now-lastTimingUiAt>=200L) {
             lastTimingUiAt=now;
+            long wait=Math.max(0L,now-dartWaitingAt);
+            String seconds=(wait/1000L)+"."+(wait%1000L/100L)+"s";
             status=boardPose==null || boardFrameFailures>0 ?
-                    "Waiting for board" : dartArmed ?
-                    "Waiting for dart" : recoveryUsed ?
-                    "Waiting for dart after retry" : "Waiting for next dart";
+                    "Board wait "+seconds :
+                    lastShapeLevel==DartPresenceDetector.POSSIBLE && liveTimingRun ?
+                    "Shape check "+seconds : dartArmed ?
+                    "Dart wait "+seconds : recoveryUsed ?
+                    "Retry wait "+seconds : "Next dart "+seconds;
             refresh();
         }
         handler.postDelayed(() -> takeDartFrame(turn,swipe),liveTimingRun?45L:350L);
@@ -1409,6 +1420,7 @@ public final class ControlOverlayService extends Service {
             dartArmed = false;
             absentFrames=0;
             visibleSince=0L;
+            readinessEvidence.reset();
         }
         status = "Playing " + (completed + 1) + "/" +
                 (repetitions == SwipeStore.UNLIMITED ? "∞" : repetitions);
@@ -1467,6 +1479,7 @@ public final class ControlOverlayService extends Service {
         liveTimingRun = false;
         dartAwaiting = false;
         dartArmed = false;
+        readinessEvidence.reset();
         boardPose = null;
         boardFrameFailures = 0;
         visualTracker.reset();

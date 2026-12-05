@@ -28,21 +28,28 @@ final class DartPresenceDetector {
         return sum/(float)n;
     }
 
+    static final int NONE=0, POSSIBLE=1, STRONG=2;
+
     static boolean visible(int[] pixels,int w,int h) {
-        if(pixels==null || w<220 || h<w || pixels.length<(long)w*h) return false;
+        return classify(pixels,w,h)==STRONG;
+    }
+
+    static int classify(int[] pixels,int w,int h) {
+        if(pixels==null || w<220 || h<w || pixels.length<(long)w*h) return NONE;
         float left=edges(pixels,w,h,40,174,54,209);
         float right=edges(pixels,w,h,60,174,74,209);
         float shaft=edges(pixels,w,h,54,153,60,177);
         float flank=(edges(pixels,w,h,26,174,38,209)+
                 edges(pixels,w,h,76,174,88,209))*.5f;
-        if(Math.min(left,right)<40f || shaft<43f) return false;
+        if(Math.min(left,right)<30f || shaft<43f) return NONE;
         // Both wings must extend into the lower flight region, with a
         // central body. Reject outlines already moving up toward the board.
         float lowerLeft=edges(pixels,w,h,40,191,54,209);
         float lowerRight=edges(pixels,w,h,60,191,74,209);
         float body=edges(pixels,w,h,54,178,60,200);
         // Preserve the original silhouette rule for ordinary backgrounds.
-        boolean silhouette = Math.min(left,right)-flank>=10f &&
+        boolean silhouette = Math.min(left,right)>=40f &&
+                Math.min(left,right)-flank>=10f &&
                 Math.min(lowerLeft,lowerRight)>=35f && body>=35f;
         // A shrinking or rotating textured surround can raise flank
         // contrast even while the rocket-like flight is plainly visible.
@@ -58,6 +65,13 @@ final class DartPresenceDetector {
                 shaft>=95f && body>=74f &&
                 Math.max(lowerLeft,lowerRight)>=35f &&
                 Math.min(lowerLeft,lowerRight)>=16f;
-        return silhouette || strongInternalOutline || asymmetricOutline;
+        if(silhouette || strongInternalOutline || asymmetricOutline) return STRONG;
+        // A single weak silhouette is not readiness. The caller must see
+        // repeated positive observations across distinct fresh live frames.
+        boolean possible = shaft>=70f && body>=55f &&
+                Math.max(lowerLeft,lowerRight)>=30f &&
+                Math.max(left,right)>=42f &&
+                (left+right)*.5f-flank>=8f;
+        return possible ? POSSIBLE : NONE;
     }
 }
