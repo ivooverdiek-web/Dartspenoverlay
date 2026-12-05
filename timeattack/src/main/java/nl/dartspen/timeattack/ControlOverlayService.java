@@ -870,7 +870,8 @@ public final class ControlOverlayService extends Service {
         } else if (auto && playing) {
             settingsText.setText(boardCaptureIssue);
         }
-        boardStrengthValue.setText(SwipeStore.boardStrength(this) + "%");
+        int aim = SwipeStore.boardStrength(this);
+        boardStrengthValue.setText(aim == AimCorrection.NEUTRAL ? "150% base" : aim + "%");
         repeatValue.setText(SwipeStore.repeats(this) == SwipeStore.UNLIMITED
                 ? "∞ Unlimited" : SwipeStore.repeats(this) + " ↻");
         statusText.setText(status + (stored == null ? " · REC first" : ""));

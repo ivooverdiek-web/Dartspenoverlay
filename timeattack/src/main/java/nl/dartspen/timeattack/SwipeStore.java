@@ -25,7 +25,8 @@ final class SwipeStore {
     private static final String KEY_PREVIOUS = "recorded_gesture_previous_v1";
     static final String KEY_SPEED = "swipe_speed_percent";
     static final String KEY_AUTO_BOARD = "adaptive_board_enabled";
-    static final String KEY_BOARD_STRENGTH = "adaptive_board_strength";
+    // New preference because the old unsigned setting has different semantics.
+    static final String KEY_BOARD_STRENGTH = "adaptive_board_centered_strength";
     static final String KEY_DELAY = "delay_ms";
     static final String KEY_DART_TIMING = "dart_visible_timing";
     static final String KEY_RANDOM = "random_percent";
@@ -63,7 +64,7 @@ final class SwipeStore {
     }
 
     static int boardStrength(Context context) {
-        return Math.max(0, Math.min(AimCorrection.MAX_STRENGTH, prefs(context).getInt(KEY_BOARD_STRENGTH, 100)));
+        return Math.max(0, Math.min(AimCorrection.MAX_STRENGTH, prefs(context).getInt(KEY_BOARD_STRENGTH, AimCorrection.NEUTRAL)));
     }
 
     static int speedPercent(Context context) {

@@ -291,7 +291,7 @@ final class BoardVisualTracker {
      */
     static SwipeStore.Recording compensate(SwipeStore.Recording saved,
                                            Pose pose, int strengthPercent) {
-        if (saved == null || pose == null || strengthPercent <= 0 ||
+        if (saved == null || pose == null || strengthPercent == AimCorrection.NEUTRAL ||
                 saved.samples.size() < 2 || !Float.isFinite(pose.scale))
             return saved;
         SwipeStore.Sample origin = saved.samples.get(0);
