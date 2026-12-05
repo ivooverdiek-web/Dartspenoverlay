@@ -34,7 +34,15 @@ final class DartPresenceDetector {
         float left=fraction(pixels,w,h,.325f,.641f,.465f,.805f);
         float right=fraction(pixels,w,h,.535f,.641f,.675f,.805f);
         float bottom=fraction(pixels,w,h,.465f,.703f,.535f,.774f);
-        return shaft>.12f && centre>.17f && left>.075f &&
+        // Preserve the original strong match. The alternative covers
+        // darker phases of animated dart flights, where the bottom-centre
+        // brightness changes substantially despite the dart still being
+        // at its resting position. Both side wings and the shaft remain
+        // required; this is not a timer-based fallback.
+        boolean strong = shaft>.12f && centre>.17f && left>.075f &&
                 right>.075f && bottom>.12f;
+        boolean animated = shaft>.14f && centre>.12f &&
+                Math.min(left,right)>.03f && left+right>.085f;
+        return strong || animated;
     }
 }
