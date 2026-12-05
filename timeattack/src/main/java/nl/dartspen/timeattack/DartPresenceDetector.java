@@ -51,6 +51,13 @@ final class DartPresenceDetector {
         boolean strongInternalOutline = Math.min(left,right)>=52f &&
                 shaft>=82f && Math.min(lowerLeft,lowerRight)>=36f &&
                 body>=62f;
-        return silhouette || strongInternalOutline;
+        // A rotating asymmetric flight can have a prominent lower edge
+        // on only one side. Keep strong shaft and body requirements;
+        // never infer readiness solely from a quiet or textured background.
+        boolean asymmetricOutline = Math.min(left,right)>=55f &&
+                shaft>=95f && body>=74f &&
+                Math.max(lowerLeft,lowerRight)>=35f &&
+                Math.min(lowerLeft,lowerRight)>=16f;
+        return silhouette || strongInternalOutline || asymmetricOutline;
     }
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "nl.dartspen.timeattack.mini"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.5-textured-surround"
+        versionCode = 17
+        versionName = "2.6-asymmetric-outline"
     }
 
     // Persist the same explicit CI key for all future Mini upgrades.
