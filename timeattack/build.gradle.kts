@@ -12,8 +12,8 @@ android {
         applicationId = "nl.dartspen.timeattack.mini"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.2-live-capture"
+        versionCode = 14
+        versionName = "2.3-readiness-recovery"
     }
 
     // Persist the same explicit CI key for all future Mini upgrades.

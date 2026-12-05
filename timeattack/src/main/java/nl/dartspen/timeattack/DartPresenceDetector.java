@@ -23,6 +23,40 @@ final class DartPresenceDetector {
         return n==0 ? 0f : hit/(float)n;
     }
 
+    // The orange stadium is itself saturated in the old colour mask.
+    // These distinct flight colours exclude its plain orange surface.
+    private static boolean flightColours(int[] pixels,int w,int h) {
+        int n=0,green=0,yellow=0,red=0,purple=0,orange=0;
+        for(int y=Math.round(.655f*h);y<Math.round(.80f*h);y++) {
+            for(int x=Math.round(.34f*w);x<Math.round(.66f*w);x++) {
+                int p=pixels[y*w+x],r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                n++;
+                if(g>125 && g-r>35 && g-b>35) green++;
+                if(r>220 && g>175 && b<140 && g-b>70) yellow++;
+                if(r>220 && g<120 && r-b>120) red++;
+                if(b>65 && b-g>25 && r>40 && r-g>10) purple++;
+                if(r>135 && g>45 && g<170 && r-g>35 && g-b>25 && r<225) orange++;
+            }
+        }
+        if(n==0) return false;
+        // Green/purple flight, dark multicolour flight, or fiery flight.
+        boolean match=(green>.012f*n && yellow>.016f*n) ||
+                (yellow>.025f*n && red>.035f*n) ||
+                (purple>.025f*n && green>.012f*n);
+        return match;
+    }
+
+    private static boolean orangeBackground(int[] pixels,int w,int h) {
+        int count=0,n=0;
+        for(int y=Math.round(.67f*h);y<Math.round(.82f*h);y+=3)
+            for(int x=Math.round(.38f*w);x<Math.round(.62f*w);x+=3) {
+                int p=pixels[y*w+x],r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                n++;
+                if(r>135 && g>45 && g<170 && r-g>35 && g-b>25 && r<225) count++;
+            }
+        return count>.15f*n;
+    }
+
     static boolean visible(int[] pixels,int w,int h) {
         if(pixels==null || w<220 || h<w || pixels.length<(long)w*h)
             return false;
@@ -43,6 +77,8 @@ final class DartPresenceDetector {
                 right>.075f && bottom>.12f;
         boolean animated = shaft>.14f && centre>.12f &&
                 Math.min(left,right)>.03f && left+right>.085f;
-        return strong || animated;
+        boolean distinct=flightColours(pixels,w,h);
+        if(orangeBackground(pixels,w,h)) return distinct;
+        return distinct || strong || animated;
     }
 }

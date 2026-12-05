@@ -89,6 +89,9 @@ public final class ControlOverlayService extends Service {
     private boolean dartTimingRun, dartArmed, dartAwaiting;
     private long dartWaitingAt, lastBoardCheck;
     private boolean liveTimingRun;
+    private long captureLastSeenAt, visibleSince, lastTimingUiAt;
+    private int absentFrames;
+    private boolean recoveryUsed;
     private long lastCaptureAt, lastLiveFrameAt, captureInterval, readyWait, throwStartedAt, throwElapsed, requestedDuration, throwInterval;
     private TextView diagnosticText;
 
@@ -1219,6 +1222,10 @@ public final class ControlOverlayService extends Service {
         liveTimingRun = dartTimingRun && LiveCaptureService.active();
         lastCaptureAt=lastLiveFrameAt=captureInterval=readyWait=throwStartedAt=
                 throwElapsed=requestedDuration=throwInterval=0L;
+        captureLastSeenAt=SystemClock.elapsedRealtime();
+        visibleSince=lastTimingUiAt=0L;
+        absentFrames=0;
+        recoveryUsed=false;
         if (dartTimingRun) {
             visualTracker.reset();
             boardPose = null;
@@ -1251,8 +1258,14 @@ public final class ControlOverlayService extends Service {
                 lastLiveFrameAt=f.at;
                 handleDartFrame(turn,swipe,f.pixels,f.width,f.height,null,f.at);
             } else {
+                // A short gap between frames is not a recognition timeout.
+                // Keep capture health independent of the ready-dart wait.
+                if(now-captureLastSeenAt>3500L) {
+                    stopRun("Live capture stalled; restart sharing");
+                    return;
+                }
                 if(dartAwaiting && now-dartWaitingAt>10000L) {
-                    stopRun("No fresh ready-dart frame");
+                    stopRun("No new dart recognized");
                     return;
                 }
                 handler.postDelayed(() -> takeDartFrame(turn,swipe),45L);
@@ -1275,9 +1288,10 @@ public final class ControlOverlayService extends Service {
             return;
         }
         if (pixels != null) {
+            captureLastSeenAt=now;
             if(lastCaptureAt>0L) captureInterval=frameAt-lastCaptureAt;
             lastCaptureAt=frameAt;
-            if (boardPose == null || now-lastBoardCheck >= 1000L) {
+            if (lastBoardCheck==0L || now-lastBoardCheck >= 1000L) {
                 lastBoardCheck=now;
                 BoardVisualTracker.Pose updated=visualTracker.update(pixels,w,h);
                 if (updated!=null) {
@@ -1291,11 +1305,34 @@ public final class ControlOverlayService extends Service {
                 }
             }
             boolean visible=DartPresenceDetector.visible(pixels,w,h);
-            if (!visible) dartArmed=true;
-            if (visible && dartArmed && dartAwaiting &&
-                    boardPose!=null && boardFrameFailures==0 &&
-                    now-boardPose.whenMs<=3000L &&
-                    (!liveTimingRun || SystemClock.elapsedRealtime()-frameAt<=500L)) {
+            if (!visible) {
+                visibleSince=0L;
+                absentFrames++;
+                // Require a genuine departure in live mode, rather than
+                // a single colour-animation flicker. Screenshot fallback
+                // retains its existing single-observation behavior.
+                if(absentFrames>=(liveTimingRun?2:1)) {
+                    dartArmed=true;
+                    recoveryUsed=false;
+                }
+            } else {
+                absentFrames=0;
+                if(visibleSince==0L) visibleSince=frameAt;
+            }
+            boolean freshBoard=boardPose!=null && boardFrameFailures==0 &&
+                    SystemClock.elapsedRealtime()-boardPose.whenMs<=3000L;
+            boolean freshFrame=!liveTimingRun ||
+                    SystemClock.elapsedRealtime()-frameAt<=500L;
+            // Android completion can mean the game ignored a gesture.
+            // If the same dart is still visible, permit ONE recovery after
+            // a settled observation. Do not retry blindly on missing frames.
+            if (visible && !dartArmed && !recoveryUsed && dartAwaiting &&
+                    freshBoard && freshFrame && now-dartWaitingAt>=900L &&
+                    frameAt-visibleSince>=500L) {
+                recoveryUsed=true;
+                dartArmed=true;
+            }
+            if (visible && dartArmed && dartAwaiting && freshBoard && freshFrame) {
                 executeNext(turn,swipe);
             }
         }
@@ -1304,10 +1341,12 @@ public final class ControlOverlayService extends Service {
             stopRun("Dart timing: no new ready dart found");
             return;
         }
-        if (dartAwaiting) {
+        if (dartAwaiting && now-lastTimingUiAt>=200L) {
+            lastTimingUiAt=now;
             status=boardPose==null || boardFrameFailures>0 ?
                     "Waiting for board" : dartArmed ?
-                    "Waiting for dart" : "Waiting for next dart";
+                    "Waiting for dart" : recoveryUsed ?
+                    "Waiting for dart after retry" : "Waiting for next dart";
             refresh();
         }
         handler.postDelayed(() -> takeDartFrame(turn,swipe),liveTimingRun?45L:350L);
@@ -1368,6 +1407,8 @@ public final class ControlOverlayService extends Service {
             readyWait = SystemClock.elapsedRealtime()-dartWaitingAt;
             dartAwaiting = false;
             dartArmed = false;
+            absentFrames=0;
+            visibleSince=0L;
         }
         status = "Playing " + (completed + 1) + "/" +
                 (repetitions == SwipeStore.UNLIMITED ? "∞" : repetitions);
