@@ -35,12 +35,22 @@ final class DartPresenceDetector {
         float shaft=edges(pixels,w,h,54,153,60,177);
         float flank=(edges(pixels,w,h,26,174,38,209)+
                 edges(pixels,w,h,76,174,88,209))*.5f;
-        if(Math.min(left,right)<40f || shaft<43f || Math.min(left,right)-flank<10f) return false;
+        if(Math.min(left,right)<40f || shaft<43f) return false;
         // Both wings must extend into the lower flight region, with a
         // central body. Reject outlines already moving up toward the board.
         float lowerLeft=edges(pixels,w,h,40,191,54,209);
         float lowerRight=edges(pixels,w,h,60,191,74,209);
         float body=edges(pixels,w,h,54,178,60,200);
-        return Math.min(lowerLeft,lowerRight)>=35f && body>=35f;
+        // Preserve the original silhouette rule for ordinary backgrounds.
+        boolean silhouette = Math.min(left,right)-flank>=10f &&
+                Math.min(lowerLeft,lowerRight)>=35f && body>=35f;
+        // A shrinking or rotating textured surround can raise flank
+        // contrast even while the rocket-like flight is plainly visible.
+        // Require much stronger independent shaft/body/wing evidence
+        // before allowing that background-relative criterion to be relaxed.
+        boolean strongInternalOutline = Math.min(left,right)>=52f &&
+                shaft>=82f && Math.min(lowerLeft,lowerRight)>=36f &&
+                body>=62f;
+        return silhouette || strongInternalOutline;
     }
 }

@@ -64,10 +64,10 @@ jobs:
           keytool -list -keystore "$HOME/.android/debug.keystore" \
             -storepass android -alias androiddebugkey >/dev/null
 
-      - name: Verify Mini 2.4 shape recognition
+      - name: Verify Mini 2.5 textured surround
         run: |
           test -f timeattack/src/main/java/nl/dartspen/timeattack/BoardVisualTracker.java
-          grep -q '2.4-shape-recognition' timeattack/build.gradle.kts
+          grep -q '2.5-textured-surround' timeattack/build.gradle.kts
           grep -q 'canTakeScreenshot="true"' timeattack/src/main/res/xml/replay_service.xml
 
       - name: Build companion APK only

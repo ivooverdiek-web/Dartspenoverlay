@@ -9,7 +9,7 @@
     <application
         android:allowBackup="true"
         android:icon="@android:drawable/ic_media_play"
-        android:label="Time Attack Mini 2.4"
+        android:label="Time Attack Mini 2.5"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
             android:name=".MainActivity"
