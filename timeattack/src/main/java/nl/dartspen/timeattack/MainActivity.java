@@ -6,6 +6,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.media.projection.MediaProjectionManager;
+import android.media.projection.MediaProjectionConfig;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -33,6 +35,7 @@ public final class MainActivity extends Activity {
     private TextView recordingStatus, permissionsStatus;
     private SeekBar delaySlider, randomSlider;
     private int repeatsIndex;
+    private static final int CAPTURE_REQUEST = 4202;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -146,6 +149,24 @@ public final class MainActivity extends Activity {
         recordingStatus = label("", 13, 0xFFCBD5E1, false);
         root.addView(recordingStatus);
 
+        Button startCapture = button("ENABLE LIVE SCREEN CAPTURE (OPTIONAL)", CYAN);
+        root.addView(startCapture, marginParams(0,8,0,0));
+        startCapture.setOnClickListener(v -> {
+            if (LiveCaptureService.active()) {
+                Toast.makeText(this,"Live capture is already enabled",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            MediaProjectionManager manager=getSystemService(MediaProjectionManager.class);
+            Intent request=Build.VERSION.SDK_INT>=34 ?
+                    manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) :
+                    manager.createScreenCaptureIntent();
+            startActivityForResult(request,CAPTURE_REQUEST);
+        });
+        Button endCapture = button("STOP SCREEN SHARING", 0xFF7F1D1D);
+        root.addView(endCapture,marginParams(0,8,0,0));
+        endCapture.setOnClickListener(v ->
+                stopService(new Intent(this,LiveCaptureService.class)));
+        root.addView(label("Optional live mode uses Android screen-sharing permission. Frames stay in memory, never saved or uploaded. End sharing with the button or Android's screen-sharing notification.",12,0xFFCBD5E1,false));
         Button openOverlay = button("SHOW FLOATING PLAY CONTROL", CYAN);
         root.addView(openOverlay, marginParams(0, 8, 0, 0));
         openOverlay.setOnClickListener(v -> openFloatingControls());
@@ -165,6 +186,20 @@ public final class MainActivity extends Activity {
                 + "is stored separately from your finished Quick Play app.",
                 12, 0xFF94A3B8, false), marginParams(0, 15, 0, 0));
         updateLabels();
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if(request==CAPTURE_REQUEST && result==RESULT_OK && data!=null) {
+            Intent service=new Intent(this,LiveCaptureService.class)
+                    .putExtra(LiveCaptureService.GRANT,data);
+            try {
+                startForegroundService(service);
+                Toast.makeText(this,"Screen sharing requested. Open the floating control.",Toast.LENGTH_LONG).show();
+            } catch(RuntimeException e) {
+                Toast.makeText(this,"Live capture could not start",Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void updateLabels() {

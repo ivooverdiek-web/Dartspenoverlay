@@ -88,6 +88,9 @@ public final class ControlOverlayService extends Service {
     private TextView timingButton;
     private boolean dartTimingRun, dartArmed, dartAwaiting;
     private long dartWaitingAt, lastBoardCheck;
+    private boolean liveTimingRun;
+    private long lastCaptureAt, lastLiveFrameAt, captureInterval, readyWait, throwStartedAt, throwElapsed, requestedDuration, throwInterval;
+    private TextView diagnosticText;
 
     static boolean isActive() { return current != null; }
 
@@ -257,6 +260,12 @@ public final class ControlOverlayService extends Service {
             toast(next ? "Experimental dart-visible timing" :
                     "Fixed delay restored");
         });
+
+        diagnosticText = new TextView(this);
+        diagnosticText.setTextSize(9f);
+        diagnosticText.setTextColor(0xFFCBD5E1);
+        diagnosticText.setMaxLines(3);
+        settingsPanel.addView(diagnosticText,new LinearLayout.LayoutParams(-1,-2));
 
         LinearLayout delayRow = settingRow();
         settingsPanel.addView(delayRow);
@@ -838,6 +847,12 @@ public final class ControlOverlayService extends Service {
         if (SwipeStore.dartTiming(this))
             settingsText.setText("Dart visible · " +
                     SwipeStore.repeatLabel(SwipeStore.repeats(this)));
+        if (diagnosticText != null)
+            diagnosticText.setText((playing ? (liveTimingRun ? "LIVE" : dartTimingRun ? "SCREENSHOT" : "FIXED") :
+                    (LiveCaptureService.active() ? "LIVE CAPTURE READY" : "Live capture off")) +
+                    " · frame " + captureInterval + "ms · wait " + readyWait +
+                    "ms\nSwipe " + requestedDuration + "/" + throwElapsed +
+                    "ms · interval " + throwInterval + "ms");
         delayValue.setText(base + "ms");
         randomValue.setText("±" + jitter + "%");
         speedValue.setText(SwipeStore.speedPercent(this) + "%");
@@ -1201,6 +1216,9 @@ public final class ControlOverlayService extends Service {
         repetitions = SwipeStore.repeats(this);
         int turn = ++generation;
         dartTimingRun = SwipeStore.dartTiming(this);
+        liveTimingRun = dartTimingRun && LiveCaptureService.active();
+        lastCaptureAt=lastLiveFrameAt=captureInterval=readyWait=throwStartedAt=
+                throwElapsed=requestedDuration=throwInterval=0L;
         if (dartTimingRun) {
             visualTracker.reset();
             boardPose = null;
@@ -1218,58 +1236,81 @@ public final class ControlOverlayService extends Service {
         }
     }
 
-    /** Single screenshot chain for visual timing, including the board
-     * safety check. Never re-send while the same visible dart remains. */
+    /** One timing loop. Live mode consumes only fresh frames from the
+     * user-consented capture service, and stops if that session ends. */
     private void takeDartFrame(int turn, SwipeStore.Recording swipe) {
         if (!playing || generation != turn || !dartTimingRun) return;
-        boolean accepted = ReplayAccessibilityService.captureBoard((pixels,w,h,error) -> {
-            if (!playing || generation != turn || !dartTimingRun) return;
-            long now = SystemClock.elapsedRealtime();
-            if (error != null && (error.contains("(2)") ||
-                    error.contains("(6)") || error.contains("required"))) {
-                stopRun("Dart timing: " + error);
+        if (liveTimingRun) {
+            if (!LiveCaptureService.active()) {
+                stopRun("Live capture ended");
                 return;
             }
-            if (pixels != null) {
-                // Full board scan is expensive; sample it separately from
-                // the small ready-dart region. Do not start a second capture loop.
-                if (boardPose == null || now-lastBoardCheck >= 1000L) {
-                    lastBoardCheck = now;
-                    BoardVisualTracker.Pose updated = visualTracker.update(pixels,w,h);
-                    if (updated != null) {
-                        boardPose = updated;
-                        boardFrameFailures = 0;
-                        boardWaitingAt = now;
-                        boardCaptureIssue = "";
-                    } else {
-                        boardFrameFailures++;
-                        boardCaptureIssue = "Searching for board";
-                    }
+            LiveCaptureService.Frame f=LiveCaptureService.frame();
+            long now=SystemClock.elapsedRealtime();
+            if(f!=null && f.at>lastLiveFrameAt && now-f.at<=500L) {
+                lastLiveFrameAt=f.at;
+                handleDartFrame(turn,swipe,f.pixels,f.width,f.height,null,f.at);
+            } else {
+                if(dartAwaiting && now-dartWaitingAt>10000L) {
+                    stopRun("No fresh ready-dart frame");
+                    return;
                 }
-                boolean visible = DartPresenceDetector.visible(pixels,w,h);
-                if (!visible) dartArmed = true;
-                if (visible && dartArmed && dartAwaiting &&
-                        boardPose != null && boardFrameFailures == 0 &&
-                        now-boardPose.whenMs <= 3000L) {
-                    executeNext(turn,swipe);
-                }
+                handler.postDelayed(() -> takeDartFrame(turn,swipe),45L);
             }
-            if (!playing || generation != turn) return;
-            if (dartAwaiting && now-dartWaitingAt > 10000L) {
-                stopRun("Dart timing: no new ready dart found");
-                return;
-            }
-            if (dartAwaiting) {
-                status = boardPose == null || boardFrameFailures > 0 ?
-                        "Waiting for board" : dartArmed ?
-                        "Waiting for dart" : "Waiting for next dart";
-                refresh();
-            }
-            // Respect the platform screenshot rate limit.
-            handler.postDelayed(() -> takeDartFrame(turn,swipe),350L);
-        });
+            return;
+        }
+        boolean accepted = ReplayAccessibilityService.captureBoard((pixels,w,h,error) ->
+                handleDartFrame(turn,swipe,pixels,w,h,error,SystemClock.elapsedRealtime()));
         if (!accepted && playing && generation == turn)
             stopRun("Dart timing: screenshot unavailable");
+    }
+
+    private void handleDartFrame(int turn,SwipeStore.Recording swipe,
+                                 int[] pixels,int w,int h,String error,long frameAt) {
+        if (!playing || generation != turn || !dartTimingRun) return;
+        long now=SystemClock.elapsedRealtime();
+        if (error != null && (error.contains("(2)") ||
+                error.contains("(6)") || error.contains("required"))) {
+            stopRun("Dart timing: " + error);
+            return;
+        }
+        if (pixels != null) {
+            if(lastCaptureAt>0L) captureInterval=frameAt-lastCaptureAt;
+            lastCaptureAt=frameAt;
+            if (boardPose == null || now-lastBoardCheck >= 1000L) {
+                lastBoardCheck=now;
+                BoardVisualTracker.Pose updated=visualTracker.update(pixels,w,h);
+                if (updated!=null) {
+                    boardPose=updated;
+                    boardFrameFailures=0;
+                    boardWaitingAt=now;
+                    boardCaptureIssue="";
+                } else {
+                    boardFrameFailures++;
+                    boardCaptureIssue="Searching for board";
+                }
+            }
+            boolean visible=DartPresenceDetector.visible(pixels,w,h);
+            if (!visible) dartArmed=true;
+            if (visible && dartArmed && dartAwaiting &&
+                    boardPose!=null && boardFrameFailures==0 &&
+                    now-boardPose.whenMs<=3000L &&
+                    (!liveTimingRun || SystemClock.elapsedRealtime()-frameAt<=500L)) {
+                executeNext(turn,swipe);
+            }
+        }
+        if (!playing || generation!=turn) return;
+        if (dartAwaiting && now-dartWaitingAt>10000L) {
+            stopRun("Dart timing: no new ready dart found");
+            return;
+        }
+        if (dartAwaiting) {
+            status=boardPose==null || boardFrameFailures>0 ?
+                    "Waiting for board" : dartArmed ?
+                    "Waiting for dart" : "Waiting for next dart";
+            refresh();
+        }
+        handler.postDelayed(() -> takeDartFrame(turn,swipe),liveTimingRun?45L:350L);
     }
 
     private void planNext(int turn, SwipeStore.Recording swipe) {
@@ -1324,6 +1365,7 @@ public final class ControlOverlayService extends Service {
         }
         if (dartTimingRun) {
             if (!dartAwaiting || !dartArmed) return;
+            readyWait = SystemClock.elapsedRealtime()-dartWaitingAt;
             dartAwaiting = false;
             dartArmed = false;
         }
@@ -1342,6 +1384,10 @@ public final class ControlOverlayService extends Service {
             }
             final SwipeStore.Recording playback = SwipeStore.atSpeed(draft,
                     SwipeStore.speedPercent(this));
+            long now=SystemClock.elapsedRealtime();
+            if(throwStartedAt>0L) throwInterval=now-throwStartedAt;
+            throwStartedAt=now;
+            requestedDuration=playback.durationMs;
             // Safety recovery if Android never reports a gesture result.
             handler.postDelayed(() -> {
                 if (playing && generation == turn && !delivered[0]) {
@@ -1360,6 +1406,7 @@ public final class ControlOverlayService extends Service {
 
     private void finishOne(int turn, SwipeStore.Recording swipe, boolean success) {
         if (!playing || generation != turn) return;
+        if (throwStartedAt>0L) throwElapsed=SystemClock.elapsedRealtime()-throwStartedAt;
         // Android has already completed the injected gesture, so don't add
         // an extra 140 ms artificial pause before scheduling the next one.
         if (!success) {
@@ -1376,6 +1423,7 @@ public final class ControlOverlayService extends Service {
         if (editTesting) finishEditorTest(false, editTestGeneration);
         playing = false;
         dartTimingRun = false;
+        liveTimingRun = false;
         dartAwaiting = false;
         dartArmed = false;
         boardPose = null;
@@ -1406,6 +1454,7 @@ public final class ControlOverlayService extends Service {
     }
 
     @Override public void onDestroy() {
+        stopService(new Intent(this,LiveCaptureService.class));
         if (recordingConfirmation != null) recordingConfirmation.dismiss();
         playing = false;
         recording = false;
