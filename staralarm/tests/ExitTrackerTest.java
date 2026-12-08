@@ -1,0 +1,18 @@
+package nl.staralarm.ldcloud;
+public final class ExitTrackerTest {
+    static void check(boolean b){if(!b)throw new AssertionError();}
+    public static void main(String[] args){
+        ExitTracker t=new ExitTracker();
+        check(t.observe(false,0,false)==0);
+        check(t.observe(true,100,false)==1);
+        check(t.observe(false,200,false)==0);
+        check(t.observe(true,300,false)==0);
+        check(t.observe(false,400,false)==0);
+        check(t.observe(false,1400,false)==2);
+        check(t.observe(false,2400,false)==0);
+        check(t.observe(true,3000,false)==1);
+        check(t.observe(false,3100,true)==2);
+        check(t.observe(false,3200,true)==0);
+        System.out.println("Exit transition tests passed");
+    }
+}
