@@ -17,6 +17,15 @@ final class AlarmState {
         return Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
     }
     static long due(Context c) { return prefs(c).getLong("due",0L); }
+    static long ringDue(Context c) { return prefs(c).getLong("ring_due",0L); }
+    static boolean claimRing(Context c,long due) {
+        if(due<=0 || due!=due(c))return false;
+        prefs(c).edit().remove("due").putLong("ring_due",due).commit();
+        return true;
+    }
+    static void releaseRing(Context c,long due) {
+        if(due>0 && ringDue(c)==due)prefs(c).edit().remove("ring_due").commit();
+    }
     static PendingIntent open(Context c) {
         return PendingIntent.getActivity(c,1,new Intent(c,MainActivity.class),
             PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
@@ -54,7 +63,9 @@ final class AlarmState {
             c.getSystemService(AlarmManager.class).cancel(p);
             p.cancel();
         }
-        prefs(c).edit().remove("due").commit();
+        prefs(c).edit().remove("due").remove("ring_due").commit();
+        RingService.silenceNow();
         c.stopService(new Intent(c,RingService.class));
+        c.getSystemService(NotificationManager.class).cancel(RING_ID);
     }
 }

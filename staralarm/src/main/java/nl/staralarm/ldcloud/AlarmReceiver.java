@@ -5,9 +5,10 @@ public final class AlarmReceiver extends BroadcastReceiver {
         if(!AlarmState.FIRE.equals(i.getAction()))return;
         long due=i.getLongExtra("due",-1);
         if(due<=0 || due!=AlarmState.due(c))return;
-        AlarmState.prefs(c).edit().remove("due").commit();
+        if(MonitorService.cancelIfTargetVisible())return;
+        if(!AlarmState.claimRing(c,due))return;
         MonitorService.status="Mining alarm due";
-        try{c.startForegroundService(new Intent(c,RingService.class));}
+        try{c.startForegroundService(new Intent(c,RingService.class).putExtra("due",due));}
         catch(RuntimeException e){
             AlarmState.channels(c);
             c.getSystemService(android.app.NotificationManager.class).notify(AlarmState.RING_ID,

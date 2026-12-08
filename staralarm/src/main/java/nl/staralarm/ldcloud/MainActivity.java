@@ -23,7 +23,7 @@ public final class MainActivity extends Activity {
         LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(dp(22),dp(40),dp(22),dp(24));l.setBackgroundColor(0xff101827);scroll.addView(l);setContentView(scroll);
         add(l,"STAR ALARM",30,0xfff8fafc);
         add(l,"7:00 • LDCloud mining reminder",19,0xfffbbf24);
-        add(l,"Open LDCloud, start mining, then leave the app. A new seven-minute alarm starts automatically. Returning cancels the previous timer.",15,0xffcbd5e1);
+        add(l,"Open LDCloud, start mining, then leave the app. A new seven-minute alarm starts automatically. Returning stops the countdown, sound and vibration. Leaving again starts a fresh seven minutes.",15,0xffcbd5e1);
         state=add(l,"",23,0xff5eead4);
         permissions=add(l,"",14,0xffcbd5e1);
         button(l,"1. ALLOW USAGE ACCESS",()->startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));

@@ -7,14 +7,29 @@ import android.os.*;
 
 public final class RingService extends Service {
     static volatile boolean ringing;
+    private static RingService current;
+    private long token;
+    static void silenceNow(){
+        RingService s=current;
+        if(s!=null)s.stopAudio();
+    }
+    @Override public void onCreate(){super.onCreate();current=this;}
     private Ringtone tone;
     private Vibrator vibrator;
     private PowerManager.WakeLock wake;
     private final Handler h=new Handler(Looper.getMainLooper());
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int id){
-        if(i!=null && AlarmState.STOP.equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(i!=null && AlarmState.STOP.equals(i.getAction())){
+            AlarmState.releaseRing(this,token);
+            stopAudio();stopSelf();return START_NOT_STICKY;
+        }
+        long requested=i==null?0L:i.getLongExtra("due",0L);
+        if(requested<=0 || requested!=AlarmState.ringDue(this) || MonitorService.cancelIfTargetVisible()){
+            stopSelf();return START_NOT_STICKY;
+        }
         if(ringing)return START_NOT_STICKY;
+        token=requested;
         AlarmState.channels(this);
         PendingIntent stop=PendingIntent.getService(this,4,new Intent(this,RingService.class).setAction(AlarmState.STOP),
             PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
@@ -45,11 +60,17 @@ public final class RingService extends Service {
         h.postDelayed(this::stopSelf,120000);
         return START_NOT_STICKY;
     }
-    @Override public void onDestroy(){
+    private void stopAudio(){
         ringing=false;h.removeCallbacksAndMessages(null);
-        if(tone!=null)tone.stop();
-        if(vibrator!=null)vibrator.cancel();
+        if(tone!=null){tone.stop();tone=null;}
+        if(vibrator!=null){vibrator.cancel();vibrator=null;}
         if(wake!=null && wake.isHeld())wake.release();
+        wake=null;
+    }
+    @Override public void onDestroy(){
+        stopAudio();
+        AlarmState.releaseRing(this,token);
+        if(current==this)current=null;
         stopForeground(true);super.onDestroy();
     }
 }

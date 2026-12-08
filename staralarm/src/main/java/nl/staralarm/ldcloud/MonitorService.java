@@ -13,7 +13,8 @@ public final class MonitorService extends Service {
     private final Handler h=new Handler(Looper.getMainLooper());
     private final ExitTracker tracker=new ExitTracker();
     private UsageStatsManager usage;
-    private long cursor;
+    private long lastEventAt;
+    private static MonitorService current;
     private String foreground="";
     private boolean screenOff,registered;
     private final BroadcastReceiver screen=new BroadcastReceiver(){
@@ -21,11 +22,10 @@ public final class MonitorService extends Service {
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){
                 pollEvents();
                 screenOff=true;
-                foreground="";
+                // Retain the last foreground package for phones that resume
+                // the same activity without publishing a new resume event.
                 apply(tracker.observe(false,System.currentTimeMillis(),true));
-            } else if(Intent.ACTION_USER_PRESENT.equals(i.getAction())){
-                screenOff=false;
-                // Keep the cursor: resume events during unlock must not be discarded.
+            } else {
                 tick();
             }
         }
@@ -40,10 +40,11 @@ public final class MonitorService extends Service {
         super.onCreate();
         AlarmState.channels(this);
         usage=getSystemService(UsageStatsManager.class);
-        cursor=System.currentTimeMillis();
+        current=this;
         screenOff=!getSystemService(PowerManager.class).isInteractive();
         IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);
         f.addAction(Intent.ACTION_USER_PRESENT);
+        f.addAction(Intent.ACTION_SCREEN_ON);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,f,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(screen,f);
         registered=true;
@@ -65,30 +66,51 @@ public final class MonitorService extends Service {
     }
     private void pollEvents(){
         long now=System.currentTimeMillis();
-        if(now<cursor) cursor=now-2000;
+        if(now<lastEventAt) lastEventAt=0L;
         try{
-            UsageEvents events=usage.queryEvents(cursor,now+1);
+            // UsageEvents can arrive after their timestamp. Query an
+            // overlapping window rather than skipping delayed events.
+            UsageEvents events=usage.queryEvents(now-10000L,now+1L);
             if(events==null) return;
             UsageEvents.Event e=new UsageEvents.Event();
             while(events.hasNextEvent()){
                 events.getNextEvent(e);
+                if(e.getTimeStamp()<lastEventAt) continue;
                 String pkg=e.getPackageName();
                 if(e.getEventType()==UsageEvents.Event.MOVE_TO_FOREGROUND){
                     foreground=pkg==null?"":pkg;
-                    if(AlarmState.TARGET.equals(foreground) && !screenOff)
-                        apply(tracker.observe(true,now,false));
+                    lastEventAt=e.getTimeStamp();
                 }else if(e.getEventType()==UsageEvents.Event.MOVE_TO_BACKGROUND && pkg!=null && pkg.equals(foreground)){
                     foreground="";
+                    lastEventAt=e.getTimeStamp();
                 }
             }
-            cursor=now+1;
         }catch(RuntimeException ignored){}
+    }
+    private boolean unlocked(){
+        return getSystemService(PowerManager.class).isInteractive() &&
+            !getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+    /** Recheck foreground before a queued alarm begins. All callbacks
+     * run on the app's main thread, so cancellation is serialized. */
+    static boolean cancelIfTargetVisible(){
+        MonitorService s=current;
+        if(s==null||!running||!allowed(s)||!s.unlocked())return false;
+        s.screenOff=false;
+        s.pollEvents();
+        if(!AlarmState.TARGET.equals(s.foreground))return false;
+        s.tracker.observe(true,System.currentTimeMillis(),false);
+        s.cancelForEntry();
+        return true;
+    }
+    private void cancelForEntry(){
+        AlarmState.cancel(this);
+        status="LDCloud open — alarm cancelled";
+        update();
     }
     private void apply(int action){
         if(action==ExitTracker.ENTER){
-            AlarmState.cancel(this);
-            status="LDCloud open — alarm cancelled";
-            update();
+            cancelForEntry();
         }else if(action==ExitTracker.EXIT){
             status=AlarmState.schedule(this,System.currentTimeMillis())?
                 "Mining reminder in 7 minutes":"Exact alarm permission missing";
@@ -102,11 +124,19 @@ public final class MonitorService extends Service {
         if(!allowed(this)){
             status="Usage access revoked";stopSelf();return;
         }
+        screenOff=!unlocked();
         if(!screenOff){
             pollEvents();
-            apply(tracker.observe(AlarmState.TARGET.equals(foreground),System.currentTimeMillis(),false));
+            boolean target=AlarmState.TARGET.equals(foreground);
+            apply(tracker.observe(target,System.currentTimeMillis(),false));
+            // Cancel even if the entry transition was already observed
+            // or an alarm was delivered while LDCloud was resuming.
+            if(target && (AlarmState.due(this)>0 || AlarmState.ringDue(this)>0 || RingService.ringing))
+                cancelForEntry();
+        }else{
+            apply(tracker.observe(false,System.currentTimeMillis(),true));
         }
-        h.postDelayed(loop,750);
+        h.postDelayed(loop,(AlarmState.due(this)>0 || RingService.ringing || AlarmState.ringDue(this)>0)?250L:500L);
     }
     private Notification notification(){
         PendingIntent stop=PendingIntent.getService(this,3,new Intent(this,MonitorService.class).setAction(AlarmState.STOP),
@@ -121,7 +151,7 @@ public final class MonitorService extends Service {
     }
     private void update(){getSystemService(NotificationManager.class).notify(AlarmState.MONITOR_ID,notification());}
     @Override public void onDestroy(){
-        running=false;h.removeCallbacksAndMessages(null);
+        running=false;if(current==this)current=null;h.removeCallbacksAndMessages(null);
         if(registered)unregisterReceiver(screen);
         stopForeground(true);super.onDestroy();
     }
