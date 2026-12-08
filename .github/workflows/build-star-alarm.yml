@@ -24,8 +24,9 @@ jobs:
       - name: Test exit transitions
         run: |
           mkdir -p /tmp/star-test
-          javac -d /tmp/star-test staralarm/src/main/java/nl/staralarm/ldcloud/ExitTracker.java staralarm/tests/ExitTrackerTest.java
+          javac -d /tmp/star-test staralarm/src/main/java/nl/staralarm/ldcloud/{ExitTracker,UsageTimeline}.java staralarm/tests/{ExitTrackerTest,UsageTimelineTest}.java
           java -cp /tmp/star-test nl.staralarm.ldcloud.ExitTrackerTest
+          java -cp /tmp/star-test nl.staralarm.ldcloud.UsageTimelineTest
       - uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore

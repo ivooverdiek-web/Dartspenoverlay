@@ -13,7 +13,8 @@ public final class MonitorService extends Service {
     private final Handler h=new Handler(Looper.getMainLooper());
     private final ExitTracker tracker=new ExitTracker();
     private UsageStatsManager usage;
-    private long lastEventAt;
+    private long lastEventAt=-1L, lastTargetEntryAt=-1L, departureAt=-1L;
+    private static final long HISTORY_MS=60000L;
     private static MonitorService current;
     private String foreground="";
     private boolean screenOff,registered;
@@ -24,7 +25,10 @@ public final class MonitorService extends Service {
                 screenOff=true;
                 // Retain the last foreground package for phones that resume
                 // the same activity without publishing a new resume event.
-                apply(tracker.observe(false,System.currentTimeMillis(),true));
+                long now=System.currentTimeMillis();
+                if(tracker.inside() && departureAt>=0)
+                    apply(tracker.observe(false,Math.min(departureAt,now),false));
+                apply(tracker.observe(false,now,true));
             } else {
                 tick();
             }
@@ -41,6 +45,9 @@ public final class MonitorService extends Service {
         AlarmState.channels(this);
         usage=getSystemService(UsageStatsManager.class);
         current=this;
+        // Restore the event watermark when Android restarts the monitor.
+        // On a fresh enable, ignore LDCloud visits before the service began.
+        lastTargetEntryAt=AlarmState.prefs(this).getLong("last_target_entry",System.currentTimeMillis()-1L);
         screenOff=!getSystemService(PowerManager.class).isInteractive();
         IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);
         f.addAction(Intent.ACTION_USER_PRESENT);
@@ -51,7 +58,9 @@ public final class MonitorService extends Service {
     }
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i!=null && AlarmState.STOP.equals(i.getAction())){
-            AlarmState.cancel(this);stopSelf();return START_NOT_STICKY;
+            AlarmState.cancel(this);
+            AlarmState.prefs(this).edit().remove("last_target_entry").apply();
+            stopSelf();return START_NOT_STICKY;
         }
         if(!running){
             if(!allowed(this)||!AlarmState.exact(this)){stopSelf();return START_NOT_STICKY;}
@@ -66,26 +75,47 @@ public final class MonitorService extends Service {
     }
     private void pollEvents(){
         long now=System.currentTimeMillis();
-        if(now<lastEventAt) lastEventAt=0L;
+        if(now<lastEventAt){lastEventAt=-1L;departureAt=-1L;}
+        if(now<lastTargetEntryAt)lastTargetEntryAt=now-1L;
         try{
-            // UsageEvents can arrive after their timestamp. Query an
-            // overlapping window rather than skipping delayed events.
-            UsageEvents events=usage.queryEvents(now-10000L,now+1L);
-            if(events==null) return;
+            UsageEvents events=usage.queryEvents(now-HISTORY_MS,now+1L);
+            if(events==null)return;
+            UsageTimeline history=new UsageTimeline(AlarmState.TARGET);
             UsageEvents.Event e=new UsageEvents.Event();
             while(events.hasNextEvent()){
                 events.getNextEvent(e);
-                if(e.getTimeStamp()<lastEventAt) continue;
-                String pkg=e.getPackageName();
-                if(e.getEventType()==UsageEvents.Event.MOVE_TO_FOREGROUND){
-                    foreground=pkg==null?"":pkg;
-                    lastEventAt=e.getTimeStamp();
-                }else if(e.getEventType()==UsageEvents.Event.MOVE_TO_BACKGROUND && pkg!=null && pkg.equals(foreground)){
-                    foreground="";
-                    lastEventAt=e.getTimeStamp();
-                }
+                int type=e.getEventType();
+                if(type==UsageEvents.Event.MOVE_TO_FOREGROUND ||
+                        type==UsageEvents.Event.MOVE_TO_BACKGROUND)
+                    history.accept(e.getPackageName(),e.getClassName(),e.getTimeStamp(),
+                            type==UsageEvents.Event.MOVE_TO_FOREGROUND);
             }
+            // Detect a new entry even if the user has already left LDCloud
+            // by the time this batch is read, and even if another app's
+            // newer event was delivered by Android first.
+            if(history.newEntry(lastTargetEntryAt)){
+                lastTargetEntryAt=history.targetEntryAt;
+                AlarmState.prefs(this).edit().putLong("last_target_entry",lastTargetEntryAt).apply();
+                departureAt=history.departureAt;
+                tracker.observe(true,lastTargetEntryAt,false);
+                cancelForEntry();
+            }
+            if(history.foregroundAt>=lastEventAt && history.foreground!=null){
+                lastEventAt=history.foregroundAt;
+                foreground=history.foreground;
+            }
+            if(history.targetEntryAt==lastTargetEntryAt && history.departureAt>=0 &&
+                    (departureAt<0 || history.departureAt<departureAt))
+                departureAt=history.departureAt;
+            if(AlarmState.TARGET.equals(foreground))departureAt=-1L;
         }catch(RuntimeException ignored){}
+    }
+    private void observeForeground(long now){
+        boolean target=AlarmState.TARGET.equals(foreground);
+        // Use the first departure event, not the later polling/debounce time.
+        if(!target && tracker.inside() && departureAt>=0)
+            apply(tracker.observe(false,Math.min(departureAt,now),false));
+        apply(tracker.observe(target,now,false));
     }
     private boolean unlocked(){
         return getSystemService(PowerManager.class).isInteractive() &&
@@ -98,7 +128,10 @@ public final class MonitorService extends Service {
         if(s==null||!running||!allowed(s)||!s.unlocked())return false;
         s.screenOff=false;
         s.pollEvents();
-        if(!AlarmState.TARGET.equals(s.foreground))return false;
+        if(!AlarmState.TARGET.equals(s.foreground)){
+            s.observeForeground(System.currentTimeMillis());
+            return false;
+        }
         s.tracker.observe(true,System.currentTimeMillis(),false);
         s.cancelForEntry();
         return true;
@@ -112,7 +145,8 @@ public final class MonitorService extends Service {
         if(action==ExitTracker.ENTER){
             cancelForEntry();
         }else if(action==ExitTracker.EXIT){
-            status=AlarmState.schedule(this,System.currentTimeMillis())?
+            long exit=tracker.lastExitAt();
+            status=AlarmState.schedule(this,exit>=0?exit:System.currentTimeMillis())?
                 "Mining reminder in 7 minutes":"Exact alarm permission missing";
             update();
         }
@@ -128,7 +162,7 @@ public final class MonitorService extends Service {
         if(!screenOff){
             pollEvents();
             boolean target=AlarmState.TARGET.equals(foreground);
-            apply(tracker.observe(target,System.currentTimeMillis(),false));
+            observeForeground(System.currentTimeMillis());
             // Cancel even if the entry transition was already observed
             // or an alarm was delivered while LDCloud was resuming.
             if(target && (AlarmState.due(this)>0 || AlarmState.ringDue(this)>0 || RingService.ringing))

@@ -22,6 +22,11 @@ public final class ExitTrackerTest {
         check(t.observe(true,4600,false)==0);
         check(t.observe(false,4700,false)==0);
         check(t.observe(false,5700,false)==2);
+        check(t.lastExitAt()==4700);
+        check(t.observe(true,5800,false)==1);
+        check(t.observe(false,5900,false)==0);
+        check(t.observe(false,6900,false)==2);
+        check(t.lastExitAt()==5900);
         System.out.println("Exit transition tests passed");
     }
 }

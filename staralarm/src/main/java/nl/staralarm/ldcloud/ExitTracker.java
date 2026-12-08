@@ -3,7 +3,8 @@ package nl.staralarm.ldcloud;
 final class ExitTracker {
     static final int NONE=0, ENTER=1, EXIT=2;
     private boolean inside;
-    private long leftAt=-1;
+    private long leftAt=-1, lastExitAt=-1;
+    long lastExitAt(){return lastExitAt;}
     int observe(boolean target,long now,boolean screenOff) {
         if(target && !screenOff) {
             leftAt=-1;
@@ -13,7 +14,7 @@ final class ExitTracker {
         if(!inside) return NONE;
         if(leftAt<0) leftAt=now;
         if(screenOff || now-leftAt>=1000) {
-            inside=false;leftAt=-1;return EXIT;
+            inside=false;lastExitAt=leftAt;leftAt=-1;return EXIT;
         }
         return NONE;
     }
