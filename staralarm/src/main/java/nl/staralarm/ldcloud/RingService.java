@@ -36,7 +36,7 @@ public final class RingService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         Notification n=new Notification.Builder(this,AlarmState.RING)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Check your shooting star!")
-            .setContentText("7 minutes since leaving LDCloud").setCategory(Notification.CATEGORY_ALARM).setSilent(true)
+            .setContentText("7 minutes since leaving LDCloud").setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setContentIntent(AlarmState.open(this))
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Dismiss alarm",stop).build();
         if(Build.VERSION.SDK_INT>=34 && vibrationOnly)

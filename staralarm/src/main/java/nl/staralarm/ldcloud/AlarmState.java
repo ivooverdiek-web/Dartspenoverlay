@@ -7,7 +7,7 @@ import android.os.Build;
 final class AlarmState {
     static final String TARGET="com.ld.cph.gl";
     static final long DELAY=7*60*1000L;
-    static final String MONITOR="star_monitor", RING="star_ring";
+    static final String MONITOR="star_monitor", RING="star_ring_silent_v2";
     static final int MONITOR_ID=41,RING_ID=42;
     static final String STOP="nl.staralarm.STOP", FIRE="nl.staralarm.FIRE";
     static android.content.SharedPreferences prefs(Context c) {
@@ -43,6 +43,7 @@ final class AlarmState {
         n.createNotificationChannel(new NotificationChannel(MONITOR,"LDCloud monitoring",NotificationManager.IMPORTANCE_LOW));
         NotificationChannel a=new NotificationChannel(RING,"Star alarm ringing",NotificationManager.IMPORTANCE_HIGH);
         a.setSound(null,null);
+        a.enableVibration(false);
         n.createNotificationChannel(a);
     }
     static boolean schedule(Context c,long exitAt) {

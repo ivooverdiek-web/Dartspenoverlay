@@ -14,7 +14,7 @@ public final class AlarmReceiver extends BroadcastReceiver {
             c.getSystemService(android.app.NotificationManager.class).notify(AlarmState.RING_ID,
                 new android.app.Notification.Builder(c,AlarmState.RING)
                     .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Check your shooting star")
-                    .setContentText("Seven minutes have passed").setSilent(true).setContentIntent(AlarmState.open(c)).setAutoCancel(true).build());
+                    .setContentText("Seven minutes have passed").setContentIntent(AlarmState.open(c)).setAutoCancel(true).build());
         }
     }
 }
