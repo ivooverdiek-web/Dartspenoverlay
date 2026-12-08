@@ -37,6 +37,17 @@ public final class MainActivity extends Activity {
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},7);
             else startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
         });
+        Switch quiet=new Switch(this);
+        quiet.setText("Vibration only • 3 short pulses");
+        quiet.setTextSize(16f);
+        quiet.setTextColor(0xfff8fafc);
+        quiet.setPadding(0,dp(12),0,dp(12));
+        quiet.setChecked(AlarmState.vibrationOnly(this));
+        quiet.setOnCheckedChangeListener((v,checked)->{
+            AlarmState.prefs(this).edit().putBoolean("vibration_only",checked).apply();
+            toast(checked?"Three short vibrations, no sound":"Repeating sound and vibration");
+        });
+        l.addView(quiet,new LinearLayout.LayoutParams(-1,-2));
         button(l,"ENABLE AUTO ALARM",()->{
             if(!MonitorService.allowed(this)||!AlarmState.exact(this)||!notifications()){toast("Enable all three permissions first");return;}
             startForegroundService(new Intent(this,MonitorService.class));toast("Monitoring enabled. Open LDCloud next.");update();
@@ -50,7 +61,7 @@ public final class MainActivity extends Activity {
         button(l,"DISABLE MONITORING",()->{
             AlarmState.cancel(this);stopService(new Intent(this,MonitorService.class));update();
         });
-        add(l,"Uses local app-usage events only. No screenshots, game input, accounts or network access. Re-enable monitoring after reboot or force-stop. Alarm sound follows Android alarm volume; ringing stops after two minutes if not dismissed.",12,0xff94a3b8);
+        add(l,"Uses local app-usage events only. No screenshots, game input, accounts or network access. Re-enable monitoring after reboot or force-stop. Vibration-only mode uses three short pulses and then stops. Turn it off for the original alarm sound and repeating vibration (up to two minutes).",12,0xff94a3b8);
     }
     private boolean notifications(){
         return getSystemService(NotificationManager.class).areNotificationsEnabled() &&
@@ -60,7 +71,7 @@ public final class MainActivity extends Activity {
         if(state==null)return;
         long remain=AlarmState.due(this)-System.currentTimeMillis();
         String timer=remain>0?String.format(java.util.Locale.US,"%02d:%02d",(remain+999)/60000,((remain+999)/1000)%60):"";
-        state.setText(RingService.ringing?"ALARM RINGING":remain>0?"Next alarm: "+timer:MonitorService.running?"Monitoring active":"Monitoring off");
+        state.setText(RingService.ringing?"ALARM ACTIVE":remain>0?"Next alarm: "+timer:MonitorService.running?"Monitoring active":"Monitoring off");
         permissions.setText("Usage access: "+(MonitorService.allowed(this)?"ready":"needed")+" • Exact alarms: "+(AlarmState.exact(this)?"ready":"needed")+" • Notifications: "+(notifications()?"ready":"needed"));
     }
     @Override protected void onResume(){super.onResume();h.removeCallbacks(refresh);refresh.run();}

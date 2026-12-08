@@ -16,6 +16,9 @@ final class AlarmState {
     static boolean exact(Context c) {
         return Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
     }
+    static boolean vibrationOnly(Context c) {
+        return prefs(c).getBoolean("vibration_only",true);
+    }
     static long due(Context c) { return prefs(c).getLong("due",0L); }
     static long ringDue(Context c) { return prefs(c).getLong("ring_due",0L); }
     static boolean claimRing(Context c,long due) {

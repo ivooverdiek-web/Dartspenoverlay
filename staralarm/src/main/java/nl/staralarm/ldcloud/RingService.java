@@ -30,20 +30,23 @@ public final class RingService extends Service {
         }
         if(ringing)return START_NOT_STICKY;
         token=requested;
+        boolean vibrationOnly=AlarmState.vibrationOnly(this);
         AlarmState.channels(this);
         PendingIntent stop=PendingIntent.getService(this,4,new Intent(this,RingService.class).setAction(AlarmState.STOP),
             PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         Notification n=new Notification.Builder(this,AlarmState.RING)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Check your shooting star!")
-            .setContentText("7 minutes since leaving LDCloud").setCategory(Notification.CATEGORY_ALARM)
+            .setContentText("7 minutes since leaving LDCloud").setCategory(Notification.CATEGORY_ALARM).setSilent(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setContentIntent(AlarmState.open(this))
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Dismiss alarm",stop).build();
-        if(Build.VERSION.SDK_INT>=29) startForeground(AlarmState.RING_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        if(Build.VERSION.SDK_INT>=34 && vibrationOnly)
+            startForeground(AlarmState.RING_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE);
+        else if(Build.VERSION.SDK_INT>=29) startForeground(AlarmState.RING_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(AlarmState.RING_ID,n);
         ringing=true;
         wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"StarAlarm:ring");
-        wake.acquire(120000L);
-        try{
+        wake.acquire(vibrationOnly?3000L:120000L);
+        if(!vibrationOnly)try{
             android.net.Uri uri=RingtoneManager.getActualDefaultRingtoneUri(this,RingtoneManager.TYPE_ALARM);
             if(uri==null)uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
             tone=RingtoneManager.getRingtone(this,uri);
@@ -54,10 +57,17 @@ public final class RingService extends Service {
         }catch(RuntimeException ignored){}
         try{
             vibrator=(Vibrator)getSystemService(VIBRATOR_SERVICE);
-            if(vibrator!=null && vibrator.hasVibrator())vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0,450,650},0),
-                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
+            if(vibrator!=null && vibrator.hasVibrator()){
+                // Exactly three 200ms pulses, separated by 200ms gaps.
+                // Repeat index -1 means the vibration never loops.
+                VibrationEffect effect=vibrationOnly
+                    ?VibrationEffect.createWaveform(new long[]{0,200,200,200,200,200},-1)
+                    :VibrationEffect.createWaveform(new long[]{0,450,650},0);
+                vibrator.vibrate(effect,new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM).build());
+            }
         }catch(RuntimeException ignored){}
-        h.postDelayed(this::stopSelf,120000);
+        h.postDelayed(this::stopSelf,vibrationOnly?1300L:120000L);
         return START_NOT_STICKY;
     }
     private void stopAudio(){
