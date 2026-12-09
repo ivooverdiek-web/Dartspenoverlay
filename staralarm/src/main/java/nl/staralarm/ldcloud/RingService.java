@@ -14,6 +14,7 @@ public final class RingService extends Service {
         if(s!=null)s.stopAudio();
     }
     @Override public void onCreate(){super.onCreate();current=this;}
+    private ThreePulseAlert pulses;
     private Ringtone tone;
     private Vibrator vibrator;
     private PowerManager.WakeLock wake;
@@ -45,8 +46,14 @@ public final class RingService extends Service {
         else startForeground(AlarmState.RING_ID,n);
         ringing=true;
         wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"StarAlarm:ring");
-        wake.acquire(vibrationOnly?3000L:120000L);
-        if(!vibrationOnly)try{
+        wake.acquire(vibrationOnly?10000L:120000L);
+        if(vibrationOnly){
+            pulses=new ThreePulseAlert(this);
+            if(!pulses.start(this::stopSelf))stopSelf();
+            else h.postDelayed(this::stopSelf,9000L);
+            return START_NOT_STICKY;
+        }
+        try{
             android.net.Uri uri=RingtoneManager.getActualDefaultRingtoneUri(this,RingtoneManager.TYPE_ALARM);
             if(uri==null)uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
             tone=RingtoneManager.getRingtone(this,uri);
@@ -58,20 +65,17 @@ public final class RingService extends Service {
         try{
             vibrator=(Vibrator)getSystemService(VIBRATOR_SERVICE);
             if(vibrator!=null && vibrator.hasVibrator()){
-                // Exactly three 200ms pulses, separated by 200ms gaps.
-                // Repeat index -1 means the vibration never loops.
-                VibrationEffect effect=vibrationOnly
-                    ?VibrationEffect.createWaveform(new long[]{0,200,200,200,200,200},-1)
-                    :VibrationEffect.createWaveform(new long[]{0,450,650},0);
+                VibrationEffect effect=VibrationEffect.createWaveform(new long[]{0,450,650},0);
                 vibrator.vibrate(effect,new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM).build());
             }
         }catch(RuntimeException ignored){}
-        h.postDelayed(this::stopSelf,vibrationOnly?1300L:120000L);
+        h.postDelayed(this::stopSelf,120000L);
         return START_NOT_STICKY;
     }
     private void stopAudio(){
         ringing=false;h.removeCallbacksAndMessages(null);
+        if(pulses!=null){pulses.cancel();pulses=null;}
         if(tone!=null){tone.stop();tone=null;}
         if(vibrator!=null){vibrator.cancel();vibrator=null;}
         if(wake!=null && wake.isHeld())wake.release();

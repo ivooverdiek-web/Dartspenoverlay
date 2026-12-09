@@ -13,6 +13,7 @@ import android.widget.*;
 
 public final class MainActivity extends Activity {
     private TextView state,permissions;
+    private ThreePulseAlert preview;
     private final Handler h=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){update();h.postDelayed(this,500);}};
     @Override public void onCreate(Bundle b){
@@ -48,6 +49,13 @@ public final class MainActivity extends Activity {
             toast(checked?"Three short vibrations, no sound":"Repeating sound and vibration");
         });
         l.addView(quiet,new LinearLayout.LayoutParams(-1,-2));
+        button(l,"TEST 3 VIBRATIONS",()->{
+            if(RingService.ringing){toast("An alarm is already active");return;}
+            if(preview!=null)preview.cancel();
+            preview=new ThreePulseAlert(this);
+            if(!preview.start(()->toast("Vibration test complete")))
+                toast("No vibrator available");
+        });
         button(l,"ENABLE AUTO ALARM",()->{
             if(!MonitorService.allowed(this)||!AlarmState.exact(this)||!notifications()){toast("Enable all three permissions first");return;}
             startForegroundService(new Intent(this,MonitorService.class));toast("Monitoring enabled. Open LDCloud next.");update();
@@ -75,7 +83,11 @@ public final class MainActivity extends Activity {
         permissions.setText("Usage access: "+(MonitorService.allowed(this)?"ready":"needed")+" • Exact alarms: "+(AlarmState.exact(this)?"ready":"needed")+" • Notifications: "+(notifications()?"ready":"needed"));
     }
     @Override protected void onResume(){super.onResume();h.removeCallbacks(refresh);refresh.run();}
-    @Override protected void onPause(){h.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onPause(){
+        h.removeCallbacks(refresh);
+        if(preview!=null){preview.cancel();preview=null;}
+        super.onPause();
+    }
     private int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
     private TextView add(LinearLayout l,String s,int sp,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);t.setPadding(0,dp(9),0,dp(9));l.addView(t);return t;}
     private void button(LinearLayout l,String name,Runnable action){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(v->action.run());l.addView(b,new LinearLayout.LayoutParams(-1,-2));}
